@@ -1,0 +1,128 @@
+[
+  {
+    "name": "igmp_init",
+    "start_line": 114,
+    "end_line": 120,
+    "code": "igmp_init(void)\n{\n  LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_init: initializing\\n\"));\n\n  IP4_ADDR(&allsystems, 224, 0, 0, 1);\n  IP4_ADDR(&allrouters, 224, 0, 0, 2);\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_start",
+    "start_line": 128,
+    "end_line": 152,
+    "code": "igmp_start(struct netif *netif)\n{\n  struct igmp_group *group;\n\n  LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_start: starting IGMP processing on if %p\\n\", (void *)netif));\n\n  group = igmp_lookup_group(netif, &allsystems);\n\n  if (group != NULL) {\n    group->group_state = IGMP_GROUP_IDLE_MEMBER;\n    group->use++;\n\n    /* Allow the igmp messages at the MAC level */\n    if (netif->igmp_mac_filter != NULL) {\n      LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_start: igmp_mac_filter(ADD \"));\n      ip4_addr_debug_print_val(IGMP_DEBUG, allsystems);\n      LWIP_DEBUGF(IGMP_DEBUG, (\") on if %p\\n\", (void *)netif));\n      netif->igmp_mac_filter(netif, &allsystems, NETIF_ADD_MAC_FILTER);\n    }\n\n    return ERR_OK;\n  }\n\n  return ERR_MEM;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_stop",
+    "start_line": 160,
+    "end_line": 184,
+    "code": "igmp_stop(struct netif *netif)\n{\n  struct igmp_group *group = netif_igmp_data(netif);\n\n  netif_set_client_data(netif, LWIP_NETIF_CLIENT_DATA_INDEX_IGMP, NULL);\n\n  while (group != NULL) {\n    struct igmp_group *next = group->next; /* avoid use-after-free below */\n\n    /* disable the group at the MAC level */\n    if (netif->igmp_mac_filter != NULL) {\n      LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_stop: igmp_mac_filter(DEL \"));\n      ip4_addr_debug_print_val(IGMP_DEBUG, group->group_address);\n      LWIP_DEBUGF(IGMP_DEBUG, (\") on if %p\\n\", (void *)netif));\n      netif->igmp_mac_filter(netif, &(group->group_address), NETIF_DEL_MAC_FILTER);\n    }\n\n    /* free group */\n    memp_free(MEMP_IGMP_GROUP, group);\n\n    /* move to \"next\" */\n    group = next;\n  }\n  return ERR_OK;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_report_groups",
+    "start_line": 192,
+    "end_line": 207,
+    "code": "igmp_report_groups(struct netif *netif)\n{\n  struct igmp_group *group = netif_igmp_data(netif);\n\n  LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_report_groups: sending IGMP reports on if %p\\n\", (void *)netif));\n\n  /* Skip the first group in the list, it is always the allsystems group added in igmp_start() */\n  if (group != NULL) {\n    group = group->next;\n  }\n\n  while (group != NULL) {\n    igmp_delaying_member(group, IGMP_JOIN_DELAYING_MEMBER_TMR);\n    group = group->next;\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_lookfor_group",
+    "start_line": 218,
+    "end_line": 233,
+    "code": "igmp_lookfor_group(struct netif *ifp, const ip4_addr_t *addr)\n{\n  struct igmp_group *group = netif_igmp_data(ifp);\n\n  while (group != NULL) {\n    if (ip4_addr_eq(&(group->group_address), addr)) {\n      return group;\n    }\n    group = group->next;\n  }\n\n  /* to be clearer, we return NULL here instead of\n   * 'group' (which is also NULL at this point).\n   */\n  return NULL;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_lookup_group",
+    "start_line": 244,
+    "end_line": 286,
+    "code": "igmp_lookup_group(struct netif *ifp, const ip4_addr_t *addr)\n{\n  struct igmp_group *group;\n  struct igmp_group *list_head = netif_igmp_data(ifp);\n\n  /* Search if the group already exists */\n  group = igmp_lookfor_group(ifp, addr);\n  if (group != NULL) {\n    /* Group already exists. */\n    return group;\n  }\n\n  /* Group doesn't exist yet, create a new one */\n  group = (struct igmp_group *)memp_malloc(MEMP_IGMP_GROUP);\n  if (group != NULL) {\n    ip4_addr_set(&(group->group_address), addr);\n    group->timer              = 0; /* Not running */\n    group->group_state        = IGMP_GROUP_NON_MEMBER;\n    group->last_reporter_flag = 0;\n    group->use                = 0;\n\n    /* Ensure allsystems group is always first in list */\n    if (list_head == NULL) {\n      /* this is the first entry in linked list */\n      LWIP_ASSERT(\"igmp_lookup_group: first group must be allsystems\",\n                  (ip4_addr_eq(addr, &allsystems) != 0));\n      group->next = NULL;\n      netif_set_client_data(ifp, LWIP_NETIF_CLIENT_DATA_INDEX_IGMP, group);\n    } else {\n      /* append _after_ first entry */\n      LWIP_ASSERT(\"igmp_lookup_group: all except first group must not be allsystems\",\n                  (ip4_addr_eq(addr, &allsystems) == 0));\n      group->next = list_head->next;\n      list_head->next = group;\n    }\n  }\n\n  LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_lookup_group: %sallocated a new group with address \", (group ? \"\" : \"impossible to \")));\n  ip4_addr_debug_print(IGMP_DEBUG, addr);\n  LWIP_DEBUGF(IGMP_DEBUG, (\" on if %p\\n\", (void *)ifp));\n\n  return group;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_remove_group",
+    "start_line": 295,
+    "end_line": 313,
+    "code": "igmp_remove_group(struct netif *netif, struct igmp_group *group)\n{\n  err_t err = ERR_OK;\n  struct igmp_group *tmp_group;\n\n  /* Skip the first group in the list, it is always the allsystems group added in igmp_start() */\n  for (tmp_group = netif_igmp_data(netif); tmp_group != NULL; tmp_group = tmp_group->next) {\n    if (tmp_group->next == group) {\n      tmp_group->next = group->next;\n      break;\n    }\n  }\n  /* Group not found in netif's igmp group list */\n  if (tmp_group == NULL) {\n    err = ERR_ARG;\n  }\n\n  return err;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_input",
+    "start_line": 323,
+    "end_line": 438,
+    "code": "igmp_input(struct pbuf *p, struct netif *inp, const ip4_addr_t *dest)\n{\n  struct igmp_msg   *igmp;\n  struct igmp_group *group;\n  struct igmp_group *groupref;\n\n  IGMP_STATS_INC(igmp.recv);\n\n  /* Note that the length CAN be greater than 8 but only 8 are used - All are included in the checksum */\n  if (p->len < IGMP_MINLEN) {\n    pbuf_free(p);\n    IGMP_STATS_INC(igmp.lenerr);\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: length error\\n\"));\n    return;\n  }\n\n  LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: message from \"));\n  ip4_addr_debug_print_val(IGMP_DEBUG, ip4_current_header()->src);\n  LWIP_DEBUGF(IGMP_DEBUG, (\" to address \"));\n  ip4_addr_debug_print_val(IGMP_DEBUG, ip4_current_header()->dest);\n  LWIP_DEBUGF(IGMP_DEBUG, (\" on if %p\\n\", (void *)inp));\n\n  /* Now calculate and check the checksum */\n  igmp = (struct igmp_msg *)p->payload;\n  if (inet_chksum(igmp, p->len)) {\n    pbuf_free(p);\n    IGMP_STATS_INC(igmp.chkerr);\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: checksum error\\n\"));\n    return;\n  }\n\n  /* Packet is ok so find an existing group */\n  group = igmp_lookfor_group(inp, dest); /* use the destination IP address of incoming packet */\n\n  /* If group can be found or create... */\n  if (!group) {\n    pbuf_free(p);\n    IGMP_STATS_INC(igmp.drop);\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: IGMP frame not for us\\n\"));\n    return;\n  }\n\n  /* NOW ACT ON THE INCOMING MESSAGE TYPE... */\n  switch (igmp->igmp_msgtype) {\n    case IGMP_MEMB_QUERY:\n      /* IGMP_MEMB_QUERY to the \"all systems\" address ? */\n      if ((ip4_addr_eq(dest, &allsystems)) && ip4_addr_isany(&igmp->igmp_group_address)) {\n        /* THIS IS THE GENERAL QUERY */\n        LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: General IGMP_MEMB_QUERY on \\\"ALL SYSTEMS\\\" address (224.0.0.1) [igmp_maxresp=%i]\\n\", (int)(igmp->igmp_maxresp)));\n\n        if (igmp->igmp_maxresp == 0) {\n          IGMP_STATS_INC(igmp.rx_v1);\n          LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: got an all hosts query with time== 0 - this is V1 and not implemented - treat as v2\\n\"));\n          igmp->igmp_maxresp = IGMP_V1_DELAYING_MEMBER_TMR;\n        } else {\n          IGMP_STATS_INC(igmp.rx_general);\n        }\n\n        groupref = netif_igmp_data(inp);\n\n        /* Do not send messages on the all systems group address! */\n        /* Skip the first group in the list, it is always the allsystems group added in igmp_start() */\n        if (groupref != NULL) {\n          groupref = groupref->next;\n        }\n\n        while (groupref) {\n          igmp_delaying_member(groupref, igmp->igmp_maxresp);\n          groupref = groupref->next;\n        }\n      } else {\n        /* IGMP_MEMB_QUERY to a specific group ? */\n        if (!ip4_addr_isany(&igmp->igmp_group_address)) {\n          LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: IGMP_MEMB_QUERY to a specific group \"));\n          ip4_addr_debug_print_val(IGMP_DEBUG, igmp->igmp_group_address);\n          if (ip4_addr_eq(dest, &allsystems)) {\n            ip4_addr_t groupaddr;\n            LWIP_DEBUGF(IGMP_DEBUG, (\" using \\\"ALL SYSTEMS\\\" address (224.0.0.1) [igmp_maxresp=%i]\\n\", (int)(igmp->igmp_maxresp)));\n            /* we first need to re-look for the group since we used dest last time */\n            ip4_addr_copy(groupaddr, igmp->igmp_group_address);\n            group = igmp_lookfor_group(inp, &groupaddr);\n          } else {\n            LWIP_DEBUGF(IGMP_DEBUG, (\" with the group address as destination [igmp_maxresp=%i]\\n\", (int)(igmp->igmp_maxresp)));\n          }\n\n          if (group != NULL) {\n            IGMP_STATS_INC(igmp.rx_group);\n            igmp_delaying_member(group, igmp->igmp_maxresp);\n          } else {\n            IGMP_STATS_INC(igmp.drop);\n          }\n        } else {\n          IGMP_STATS_INC(igmp.proterr);\n        }\n      }\n      break;\n    case IGMP_V2_MEMB_REPORT:\n      LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: IGMP_V2_MEMB_REPORT\\n\"));\n      IGMP_STATS_INC(igmp.rx_report);\n      if (group->group_state == IGMP_GROUP_DELAYING_MEMBER) {\n        /* This is on a specific group we have already looked up */\n        group->timer = 0; /* stopped */\n        group->group_state = IGMP_GROUP_IDLE_MEMBER;\n        group->last_reporter_flag = 0;\n      }\n      break;\n    default:\n      LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_input: unexpected msg %d in state %d on group %p on if %p\\n\",\n                               igmp->igmp_msgtype, group->group_state, (void *)&group, (void *)inp));\n      IGMP_STATS_INC(igmp.proterr);\n      break;\n  }\n\n  pbuf_free(p);\n  return;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_joingroup",
+    "start_line": 449,
+    "end_line": 474,
+    "code": "igmp_joingroup(const ip4_addr_t *ifaddr, const ip4_addr_t *groupaddr)\n{\n  err_t err = ERR_VAL; /* no matching interface */\n  struct netif *netif;\n\n  LWIP_ASSERT_CORE_LOCKED();\n\n  /* make sure it is multicast address */\n  LWIP_ERROR(\"igmp_joingroup: attempt to join non-multicast address\", ip4_addr_ismulticast(groupaddr), return ERR_VAL;);\n  LWIP_ERROR(\"igmp_joingroup: attempt to join allsystems address\", (!ip4_addr_eq(groupaddr, &allsystems)), return ERR_VAL;);\n\n  /* loop through netif's */\n  NETIF_FOREACH(netif) {\n    /* Should we join this interface ? */\n    if ((netif->flags & NETIF_FLAG_IGMP) && ((ip4_addr_isany(ifaddr) || ip4_addr_eq(netif_ip4_addr(netif), ifaddr)))) {\n      err = igmp_joingroup_netif(netif, groupaddr);\n      if (err != ERR_OK) {\n        /* Return an error even if some network interfaces are joined */\n        /** @todo undo any other netif already joined */\n        return err;\n      }\n    }\n  }\n\n  return err;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_joingroup_netif",
+    "start_line": 485,
+    "end_line": 535,
+    "code": "igmp_joingroup_netif(struct netif *netif, const ip4_addr_t *groupaddr)\n{\n  struct igmp_group *group;\n\n  LWIP_ASSERT_CORE_LOCKED();\n\n  /* make sure it is multicast address */\n  LWIP_ERROR(\"igmp_joingroup_netif: attempt to join non-multicast address\", ip4_addr_ismulticast(groupaddr), return ERR_VAL;);\n  LWIP_ERROR(\"igmp_joingroup_netif: attempt to join allsystems address\", (!ip4_addr_eq(groupaddr, &allsystems)), return ERR_VAL;);\n\n  /* make sure it is an igmp-enabled netif */\n  LWIP_ERROR(\"igmp_joingroup_netif: attempt to join on non-IGMP netif\", netif->flags & NETIF_FLAG_IGMP, return ERR_VAL;);\n\n  /* find group or create a new one if not found */\n  group = igmp_lookup_group(netif, groupaddr);\n\n  if (group != NULL) {\n    /* This should create a new group, check the state to make sure */\n    if (group->group_state != IGMP_GROUP_NON_MEMBER) {\n      LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_joingroup_netif: join to group not in state IGMP_GROUP_NON_MEMBER\\n\"));\n    } else {\n      /* OK - it was new group */\n      LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_joingroup_netif: join to new group: \"));\n      ip4_addr_debug_print(IGMP_DEBUG, groupaddr);\n      LWIP_DEBUGF(IGMP_DEBUG, (\"\\n\"));\n\n      /* If first use of the group, allow the group at the MAC level */\n      if ((group->use == 0) && (netif->igmp_mac_filter != NULL)) {\n        LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_joingroup_netif: igmp_mac_filter(ADD \"));\n        ip4_addr_debug_print(IGMP_DEBUG, groupaddr);\n        LWIP_DEBUGF(IGMP_DEBUG, (\") on if %p\\n\", (void *)netif));\n        netif->igmp_mac_filter(netif, groupaddr, NETIF_ADD_MAC_FILTER);\n      }\n\n      IGMP_STATS_INC(igmp.tx_join);\n      igmp_send(netif, group, IGMP_V2_MEMB_REPORT);\n\n      igmp_start_timer(group, IGMP_JOIN_DELAYING_MEMBER_TMR);\n\n      /* Need to work out where this timer comes from */\n      group->group_state = IGMP_GROUP_DELAYING_MEMBER;\n    }\n    /* Increment group use */\n    group->use++;\n    /* Join on this interface */\n    return ERR_OK;\n  } else {\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_joingroup_netif: Not enough memory to join to group\\n\"));\n    return ERR_MEM;\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_leavegroup",
+    "start_line": 546,
+    "end_line": 570,
+    "code": "igmp_leavegroup(const ip4_addr_t *ifaddr, const ip4_addr_t *groupaddr)\n{\n  err_t err = ERR_VAL; /* no matching interface */\n  struct netif *netif;\n\n  LWIP_ASSERT_CORE_LOCKED();\n\n  /* make sure it is multicast address */\n  LWIP_ERROR(\"igmp_leavegroup: attempt to leave non-multicast address\", ip4_addr_ismulticast(groupaddr), return ERR_VAL;);\n  LWIP_ERROR(\"igmp_leavegroup: attempt to leave allsystems address\", (!ip4_addr_eq(groupaddr, &allsystems)), return ERR_VAL;);\n\n  /* loop through netif's */\n  NETIF_FOREACH(netif) {\n    /* Should we leave this interface ? */\n    if ((netif->flags & NETIF_FLAG_IGMP) && ((ip4_addr_isany(ifaddr) || ip4_addr_eq(netif_ip4_addr(netif), ifaddr)))) {\n      err_t res = igmp_leavegroup_netif(netif, groupaddr);\n      if (err != ERR_OK) {\n        /* Store this result if we have not yet gotten a success */\n        err = res;\n      }\n    }\n  }\n\n  return err;\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_leavegroup_netif",
+    "start_line": 581,
+    "end_line": 634,
+    "code": "igmp_leavegroup_netif(struct netif *netif, const ip4_addr_t *groupaddr)\n{\n  struct igmp_group *group;\n\n  LWIP_ASSERT_CORE_LOCKED();\n\n  /* make sure it is multicast address */\n  LWIP_ERROR(\"igmp_leavegroup_netif: attempt to leave non-multicast address\", ip4_addr_ismulticast(groupaddr), return ERR_VAL;);\n  LWIP_ERROR(\"igmp_leavegroup_netif: attempt to leave allsystems address\", (!ip4_addr_eq(groupaddr, &allsystems)), return ERR_VAL;);\n\n  /* make sure it is an igmp-enabled netif */\n  LWIP_ERROR(\"igmp_leavegroup_netif: attempt to leave on non-IGMP netif\", netif->flags & NETIF_FLAG_IGMP, return ERR_VAL;);\n\n  /* find group */\n  group = igmp_lookfor_group(netif, groupaddr);\n\n  if (group != NULL) {\n    /* Only send a leave if the flag is set according to the state diagram */\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_leavegroup_netif: Leaving group: \"));\n    ip4_addr_debug_print(IGMP_DEBUG, groupaddr);\n    LWIP_DEBUGF(IGMP_DEBUG, (\"\\n\"));\n\n    /* If there is no other use of the group */\n    if (group->use <= 1) {\n      /* Remove the group from the list */\n      igmp_remove_group(netif, group);\n\n      /* If we are the last reporter for this group */\n      if (group->last_reporter_flag) {\n        LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_leavegroup_netif: sending leaving group\\n\"));\n        IGMP_STATS_INC(igmp.tx_leave);\n        igmp_send(netif, group, IGMP_LEAVE_GROUP);\n      }\n\n      /* Disable the group at the MAC level */\n      if (netif->igmp_mac_filter != NULL) {\n        LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_leavegroup_netif: igmp_mac_filter(DEL \"));\n        ip4_addr_debug_print(IGMP_DEBUG, groupaddr);\n        LWIP_DEBUGF(IGMP_DEBUG, (\") on if %p\\n\", (void *)netif));\n        netif->igmp_mac_filter(netif, groupaddr, NETIF_DEL_MAC_FILTER);\n      }\n\n      /* Free group struct */\n      memp_free(MEMP_IGMP_GROUP, group);\n    } else {\n      /* Decrement group use */\n      group->use--;\n    }\n    return ERR_OK;\n  } else {\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_leavegroup_netif: not member of group\\n\"));\n    return ERR_VAL;\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_tmr",
+    "start_line": 641,
+    "end_line": 658,
+    "code": "igmp_tmr(void)\n{\n  struct netif *netif;\n\n  NETIF_FOREACH(netif) {\n    struct igmp_group *group = netif_igmp_data(netif);\n\n    while (group != NULL) {\n      if (group->timer > 0) {\n        group->timer--;\n        if (group->timer == 0) {\n          igmp_timeout(netif, group);\n        }\n      }\n      group = group->next;\n    }\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_timeout",
+    "start_line": 667,
+    "end_line": 682,
+    "code": "igmp_timeout(struct netif *netif, struct igmp_group *group)\n{\n  /* If the state is IGMP_GROUP_DELAYING_MEMBER then we send a report for this group\n     (unless it is the allsystems group) */\n  if ((group->group_state == IGMP_GROUP_DELAYING_MEMBER) &&\n      (!(ip4_addr_eq(&(group->group_address), &allsystems)))) {\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_timeout: report membership for group with address \"));\n    ip4_addr_debug_print_val(IGMP_DEBUG, group->group_address);\n    LWIP_DEBUGF(IGMP_DEBUG, (\" on if %p\\n\", (void *)netif));\n\n    group->group_state = IGMP_GROUP_IDLE_MEMBER;\n\n    IGMP_STATS_INC(igmp.tx_report);\n    igmp_send(netif, group, IGMP_V2_MEMB_REPORT);\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_start_timer",
+    "start_line": 692,
+    "end_line": 704,
+    "code": "igmp_start_timer(struct igmp_group *group, u8_t max_time)\n{\n#ifdef LWIP_RAND\n  group->timer = (u16_t)(max_time > 2 ? (LWIP_RAND() % max_time) : 1);\n#else /* LWIP_RAND */\n  /* ATTENTION: use this only if absolutely necessary! */\n  group->timer = max_time / 2;\n#endif /* LWIP_RAND */\n\n  if (group->timer == 0) {\n    group->timer = 1;\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_delaying_member",
+    "start_line": 713,
+    "end_line": 721,
+    "code": "igmp_delaying_member(struct igmp_group *group, u8_t maxresp)\n{\n  if ((group->group_state == IGMP_GROUP_IDLE_MEMBER) ||\n      ((group->group_state == IGMP_GROUP_DELAYING_MEMBER) &&\n       ((group->timer == 0) || (maxresp < group->timer)))) {\n    igmp_start_timer(group, maxresp);\n    group->group_state = IGMP_GROUP_DELAYING_MEMBER;\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_ip_output_if",
+    "start_line": 741,
+    "end_line": 749,
+    "code": "igmp_ip_output_if(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *dest, struct netif *netif)\n{\n  /* This is the \"router alert\" option */\n  u16_t ra[2];\n  ra[0] = PP_HTONS(ROUTER_ALERT);\n  ra[1] = 0x0000; /* Router shall examine packet */\n  IGMP_STATS_INC(igmp.xmit);\n  return ip4_output_if_opt(p, src, dest, IGMP_TTL, 0, IP_PROTO_IGMP, netif, ra, ROUTER_ALERTLEN);\n}",
+    "file": "src/core/ipv4/igmp.c"
+  },
+  {
+    "name": "igmp_send",
+    "start_line": 758,
+    "end_line": 799,
+    "code": "igmp_send(struct netif *netif, struct igmp_group *group, u8_t type)\n{\n  struct pbuf     *p    = NULL;\n  struct igmp_msg *igmp = NULL;\n  ip4_addr_t   src  = *IP4_ADDR_ANY4;\n  ip4_addr_t  *dest = NULL;\n\n  /* IP header + \"router alert\" option + IGMP header */\n  p = pbuf_alloc(PBUF_TRANSPORT, IGMP_MINLEN, PBUF_RAM);\n\n  if (p) {\n    igmp = (struct igmp_msg *)p->payload;\n    LWIP_ASSERT(\"igmp_send: check that first pbuf can hold struct igmp_msg\",\n                (p->len >= sizeof(struct igmp_msg)));\n    ip4_addr_copy(src, *netif_ip4_addr(netif));\n\n    if (type == IGMP_V2_MEMB_REPORT) {\n      dest = &(group->group_address);\n      ip4_addr_copy(igmp->igmp_group_address, group->group_address);\n      group->last_reporter_flag = 1; /* Remember we were the last to report */\n    } else {\n      if (type == IGMP_LEAVE_GROUP) {\n        dest = &allrouters;\n        ip4_addr_copy(igmp->igmp_group_address, group->group_address);\n      }\n    }\n\n    if ((type == IGMP_V2_MEMB_REPORT) || (type == IGMP_LEAVE_GROUP)) {\n      igmp->igmp_msgtype  = type;\n      igmp->igmp_maxresp  = 0;\n      igmp->igmp_checksum = 0;\n      igmp->igmp_checksum = inet_chksum(igmp, IGMP_MINLEN);\n\n      igmp_ip_output_if(p, &src, dest, netif);\n    }\n\n    pbuf_free(p);\n  } else {\n    LWIP_DEBUGF(IGMP_DEBUG, (\"igmp_send: not enough memory for igmp_send\\n\"));\n    IGMP_STATS_INC(igmp.memerr);\n  }\n}",
+    "file": "src/core/ipv4/igmp.c"
+  }
+]
