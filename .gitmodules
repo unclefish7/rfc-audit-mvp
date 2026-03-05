@@ -1,0 +1,3 @@
+[submodule "data/lwip"]
+	path = data/lwip
+	url = https://git.savannah.gnu.org/git/lwip.git
