@@ -1,0 +1,98 @@
+{
+  "session_id": "rfc2236:2.5:1",
+  "property": {
+    "id": "rfc2236:2.5:1",
+    "rfc": "2236",
+    "section": "2.5",
+    "level": "MUST",
+    "text": "RFC requirement text"
+  },
+  "context_pool": [
+    {
+      "kind": "function",
+      "path": "src/core/ipv4/igmp.c",
+      "name": "igmp_input",
+      "content": "function source"
+    },
+    {
+      "kind": "macro",
+      "path": "src/include/lwip/igmp.h",
+      "name": "IGMP_MINLEN",
+      "content": "#define IGMP_MINLEN 8"
+    },
+    {
+      "kind": "type",
+      "path": "src/include/lwip/prot/igmp.h",
+      "name": "struct igmp_msg",
+      "content": "struct definition"
+    }
+  ],
+  "history": [
+    {
+      "stage": "LOCALIZATION",
+      "input": {
+        "rfc_section": "RFC requirement text",
+        "entries": [
+          {
+            "name": "src",
+            "path": "src",
+            "summary": "directory summary"
+          },
+          {
+            "name": "test",
+            "path": "test",
+            "summary": "directory summary"
+          }
+        ]
+      },
+      "output": {
+        "selected": ["src"]
+      }
+    },
+    {
+      "stage": "DETECTION",
+      "input": {
+        "rfc_section": "RFC requirement text",
+        "code": "current context source"
+      },
+      "output": {
+        "label": "YES | NO | UNKNOWN",
+        "reason": "brief reason"
+      }
+    },
+    {
+      "stage": "RETRIEVAL",
+      "output": {
+        "queries": [
+          {
+            "tool": "Query",
+            "arg": "IGMP_MINLEN"
+          },
+          {
+            "tool": "Query_Callee",
+            "arg": "igmp_input"
+          },
+          {
+            "tool": "Query_Caller",
+            "arg": "igmp_input"
+          }
+        ]
+      }
+    },
+    {
+      "stage": "VALIDATION",
+      "input": {
+        "rfc_section": "RFC requirement text",
+        "code": "current context source",
+        "bug": "detected bug"
+      },
+      "output": {
+        "label": "CONFIRMED | REJECTED",
+        "reason": "brief reason"
+      }
+    }
+  ],
+  "final_result": {
+    "label": "CONFORM | VIOLATION | FALSE_POSITIVE | UNKNOWN"
+  }
+}

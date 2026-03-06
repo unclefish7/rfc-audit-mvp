@@ -4,7 +4,8 @@ paths:
 
 extract_functions:
   scope_files:
-    - src/core/ipv4/
+    - src/core/ipv4/igmp.c
+    - src/core/dns.c
   out_json: extracted_functions.json
   max_code_chars: 60000
   include_headers: false
@@ -18,9 +19,9 @@ indexing:
 llm:
   provider: deepseek
   model: deepseek-reasoner
-  prompt_language: en   # zh 或 en
+  prompt_language: zh   # zh 或 en
   temperature: 0.0
-  max_tokens: 2048
+  max_tokens: 1024
   # base_url 可选：不同平台可能不一样；如果你知道就填，否则脚本里给默认
   base_url: https://api.deepseek.com
   timeout_sec: 60

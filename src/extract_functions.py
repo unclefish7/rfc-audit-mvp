@@ -151,6 +151,18 @@ class CCodeAnalyzer:
         if line.endswith(';'):  # 声明而非定义
             return False
         
+        # 排除以 } 开头的行（通常是块的结束）
+        if line.startswith('}'):
+            return False
+        
+        # 排除 else/else if 等关键字开头的行
+        if re.match(r'^\s*(else\s+)?if\s*\(', line):
+            return False
+        
+        # 排除 while/for/do 这样的控制构造
+        if re.search(r'\b(while|for|do)\s*\(', line):
+            return False
+        
         if line.endswith('{') or ')' in line:
             # 可能是函数定义的一部分
             return self._looks_like_function_signature(line)
@@ -161,6 +173,18 @@ class CCodeAnalyzer:
         """判断是否看起来像函数签名"""
         line = line.lstrip()
         
+        # 排除 else/else if 这样的关键字
+        if re.match(r'^else\s*(\{|if\s*\()', line):
+            return False
+        
+        # 排除以 } 开头的行（通常是块的结束）
+        if line.startswith('}'):
+            return False
+        
+        # 排除 } while(n) 这样的宏块
+        if re.match(r'^\s*\}\s*while\s*\(', line):
+            return False
+        
         # 排除宏调用和大写名称（通常是宏）
         # 查找 ( 前最后的标识符，如果全大写则可能是宏
         match = re.search(r'(\w+)\s*\(', line)
@@ -170,17 +194,21 @@ class CCodeAnalyzer:
             if identifier.isupper():
                 return False
         
-        # 排除某些控制构造关键字
-        control_keywords = r'\b(if|for|while|switch|else|do|catch|case|default|return|break|continue|sizeof|defined|_Pragma)\b'
+        # 排除某些控制构造关键字（更全面的检查）
+        control_keywords = r'^\s*(if|for|while|switch|else|do|catch|case|default|return|break|continue|sizeof|defined|_Pragma)\s*[\(\{]'
         if re.match(control_keywords, line):
             return False
         
         # 排除 typedef, struct, union, enum 声明的开始
-        if re.match(r'\b(typedef|struct|union|enum)\b', line):
+        if re.match(r'^\s*(typedef|struct|union|enum)\b', line):
             return False
         
         # 排除宏定义行
         if line.startswith('#define'):
+            return False
+        
+        # 排除 } else 或 }else 格式
+        if re.match(r'^\s*\}\s*(else\s*)?(\{|if)', line):
             return False
         
         # 函数应该在某处有 ( 和 )
@@ -195,6 +223,10 @@ class CCodeAnalyzer:
         if line.rstrip().endswith(';'):
             return False
         
+        # 排除 goto label 冒号
+        if ':' in line and not '::' in line and line.count(':') == line.count(';') + 1:
+            return False
+        
         # 在此行中寻找 (...) { 或仅 (...) 的模式（函数可能多行）
         if '{' in line:
             # 必须有 )...{ 的模式
@@ -206,6 +238,10 @@ class CCodeAnalyzer:
             paren_count = line.count('(') - line.count(')')
             if paren_count < -1:  # 太多右括号，不太可能是函数
                 return False
+        
+        # 排除行末是反斜杠的情况（通常是宏定义的延续）
+        if line.rstrip().endswith('\\'):
+            return False
         
         return True
     

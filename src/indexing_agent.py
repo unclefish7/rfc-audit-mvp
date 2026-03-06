@@ -107,29 +107,53 @@ def load_previous_cache(index_path: Path, use_cache: bool):
 		return {}, {}, {}, {}
 
 	prev_func_map = {}
+	prev_file_map = {}
+	prev_dir_map = {}
+	prev_repo_map = {}
+
+	# Backward-compatible: old flat format
 	for file_item in data.get("files", []):
 		for fn in file_item.get("functions", []):
 			fn_hash = fn.get("hash")
 			if fn_hash and fn.get("summary"):
 				prev_func_map[fn_hash] = fn.get("summary")
-
-	prev_file_map = {}
-	for file_item in data.get("files", []):
 		file_hash = file_item.get("hash")
 		if file_hash and file_item.get("summary"):
 			prev_file_map[file_hash] = file_item.get("summary")
 
-	prev_dir_map = {}
 	for dir_item in data.get("directories", []):
 		dir_hash = dir_item.get("hash")
 		if dir_hash and dir_item.get("summary"):
 			prev_dir_map[dir_hash] = dir_item.get("summary")
 
-	prev_repo_map = {}
 	repo_hash = data.get("repo_hash")
 	repo_summary = data.get("repo_summary")
 	if repo_hash and repo_summary:
 		prev_repo_map[repo_hash] = repo_summary
+
+	# New tree format: recursively collect cache entries from root
+	root = data.get("root")
+	if isinstance(root, dict):
+		stack = [root]
+		while stack:
+			node = stack.pop()
+			node_type = node.get("type")
+			node_hash = node.get("hash")
+			node_summary = node.get("summary")
+
+			if node_hash and node_summary:
+				if node_type == "function":
+					prev_func_map[node_hash] = node_summary
+				elif node_type == "file":
+					prev_file_map[node_hash] = node_summary
+				elif node_type == "directory":
+					prev_dir_map[node_hash] = node_summary
+				elif node_type == "repo":
+					prev_repo_map[node_hash] = node_summary
+
+			for child in node.get("children", []):
+				if isinstance(child, dict):
+					stack.append(child)
 
 	return prev_func_map, prev_file_map, prev_dir_map, prev_repo_map
 
@@ -412,18 +436,65 @@ def summarize_repo(top_dirs: list, llm_cfg: dict):
 	)
 
 
-def build_directory_graph(file_summaries: list):
+def find_common_ancestor_dir(file_paths: list) -> str:
+	"""找到所有文件路径的最小公共父目录"""
+	if not file_paths:
+		return ""
+	
+	# 获取所有文件的父目录路径部分
+	path_parts_list = []
+	for fpath in file_paths:
+		p = Path(fpath)
+		if len(p.parts) > 1:
+			path_parts_list.append(p.parts[:-1])  # 去掉文件名，只保留目录部分
+		else:
+			path_parts_list.append(())  # 根目录下的文件
+	
+	if not path_parts_list:
+		return ""
+	
+	# 找到最短路径长度
+	min_len = min(len(parts) for parts in path_parts_list)
+	if min_len == 0:
+		return ""  # 有文件在根目录，公共祖先就是根
+	
+	# 逐层比较，找到公共前缀
+	common_parts = []
+	for i in range(min_len):
+		part = path_parts_list[0][i]
+		if all(parts[i] == part for parts in path_parts_list):
+			common_parts.append(part)
+		else:
+			break
+	
+	if not common_parts:
+		return ""
+	
+	return Path(*common_parts).as_posix()
+
+
+def build_directory_graph(file_summaries: list, min_common_dir: str = None):
+	"""构建目录图，可选限制到最小公共目录"""
 	files_by_dir = defaultdict(list)
 	all_dirs = set()
+	
 	for f in file_summaries:
 		p = Path(f["path"])
 		dir_path = p.parent.as_posix()
 		if dir_path == ".":
 			dir_path = ""
 		files_by_dir[dir_path].append(f)
+		
+		# 构建该文件的所有父目录路径
 		parts = p.parts[:-1]
 		for i in range(1, len(parts) + 1):
-			all_dirs.add(Path(*parts[:i]).as_posix())
+			dir_candidate = Path(*parts[:i]).as_posix()
+			# 如果指定了最小公共目录，只添加该目录及其子目录
+			if min_common_dir:
+				if dir_candidate == min_common_dir or dir_candidate.startswith(min_common_dir + "/"):
+					all_dirs.add(dir_candidate)
+			else:
+				all_dirs.add(dir_candidate)
 
 	subdirs_by_dir = defaultdict(list)
 	for d in all_dirs:
@@ -431,14 +502,112 @@ def build_directory_graph(file_summaries: list):
 		if parent == ".":
 			parent = ""
 		if d != parent:
+			# 如果指定了最小公共目录，确保父目录也在范围内
+			if min_common_dir:
+				if parent == "" and d != min_common_dir:
+					# 父目录是根，但子目录不是最小公共目录，跳过
+					continue
+				elif parent and parent != min_common_dir and not parent.startswith(min_common_dir + "/"):
+					# 父目录不在最小公共目录范围内
+					continue
 			subdirs_by_dir[parent].append(d)
 
 	for k in files_by_dir:
 		all_dirs.add(k)
 	if "" in all_dirs:
 		all_dirs.remove("")
+	
+	# 如果指定了最小公共目录，过滤掉该目录之上的目录
+	if min_common_dir and min_common_dir in all_dirs:
+		all_dirs = {d for d in all_dirs if d == min_common_dir or d.startswith(min_common_dir + "/")}
 
-	return files_by_dir, subdirs_by_dir, sorted(all_dirs, key=lambda x: x.count("/"), reverse=True)
+	return files_by_dir, subdirs_by_dir, sorted(all_dirs, key=lambda x: x.count("/"), reverse=True), min_common_dir or ""
+
+
+def build_tree_structure(file_summaries: list, dir_summary_map: dict, repo_summary: str, repo_hash: str, min_common_dir: str = ""):
+	"""构建树形结构，从根节点开始递归"""
+	file_map = {f["path"]: f for f in file_summaries}
+	
+	# 构建父子关系映射
+	children_by_parent = defaultdict(list)
+	for dir_path in dir_summary_map.keys():
+		parent = Path(dir_path).parent.as_posix()
+		if parent == ".":
+			parent = ""
+		children_by_parent[parent].append(dir_path)
+	
+	for file_path in file_map.keys():
+		parent = Path(file_path).parent.as_posix()
+		if parent == ".":
+			parent = ""
+		children_by_parent[parent].append(file_path)
+	
+	# 递归构建节点
+	def build_node(path):
+		if path in file_map:
+			# 这是一个文件
+			file_info = file_map[path]
+			return {
+				"type": "file",
+				"path": path,
+				"hash": file_info.get("hash"),
+				"summary": file_info["summary"],
+				"children": [
+					{
+						"type": "function",
+						"name": fn["name"],
+						"start_line": fn["start_line"],
+						"end_line": fn["end_line"],
+						"hash": fn.get("hash"),
+						"summary": fn["summary"]
+					}
+					for fn in file_info.get("functions", [])
+				]
+			}
+		elif path in dir_summary_map:
+			# 这是一个目录
+			dir_info = dir_summary_map[path]
+			children = []
+			for child_path in sorted(children_by_parent.get(path, [])):
+				child_node = build_node(child_path)
+				if child_node:
+					children.append(child_node)
+			return {
+				"type": "directory",
+				"path": path,
+				"hash": dir_info.get("hash"),
+				"summary": dir_info["summary"],
+				"children": children
+			}
+		else:
+			return None
+	
+	# 如果有最小公共目录，从它开始构建；否则从根开始
+	if min_common_dir and min_common_dir in dir_summary_map:
+		# 直接构建最小公共目录节点
+		root_node = build_node(min_common_dir)
+		# 将目录节点转换为 repo 节点
+		if root_node:
+			root_node["type"] = "repo"
+			root_node["path"] = "/"
+			root_node["hash"] = repo_hash
+			root_node["summary"] = repo_summary
+			return root_node
+	
+	# 传统模式：从根目录开始
+	root_children = []
+	for child_path in sorted(children_by_parent.get("", [])):
+		child_node = build_node(child_path)
+		if child_node:
+			root_children.append(child_node)
+	
+	return {
+		"type": "repo",
+		"path": "/",
+		"hash": repo_hash,
+		"summary": repo_summary,
+		"children": root_children
+	}
 
 
 def main():
@@ -565,7 +734,15 @@ def main():
 	if file_bar is not None:
 		file_bar.close()
 
-	files_by_dir, subdirs_by_dir, dirs_bottom_up = build_directory_graph(file_summaries)
+	# 计算最小公共目录
+	file_paths = [f["path"] for f in file_summaries]
+	min_common_dir = find_common_ancestor_dir(file_paths)
+	if min_common_dir:
+		print(f"最小公共目录: {min_common_dir}")
+	else:
+		print("最小公共目录: (根目录)")
+
+	files_by_dir, subdirs_by_dir, dirs_bottom_up, root_dir = build_directory_graph(file_summaries, min_common_dir)
 	dir_summary_map = {}
 	directories_output = []
 	dir_bar = create_progress_bar(total=len(dirs_bottom_up), desc="Directory summaries", unit="dir")
@@ -596,13 +773,19 @@ def main():
 	if dir_bar is not None:
 		dir_bar.close()
 
+	# 找到顶层目录：如果有最小公共目录，就用它；否则用传统逻辑
 	top_dirs = []
-	for d, s in sorted(dir_summary_map.items(), key=lambda x: x[0]):
-		parent = Path(d).parent.as_posix()
-		if parent == ".":
-			parent = ""
-		if parent == "":
-			top_dirs.append({"path": d, "hash": s["hash"], "summary": s["summary"]})
+	if min_common_dir and min_common_dir in dir_summary_map:
+		# 使用最小公共目录作为顶层
+		top_dirs.append({"path": min_common_dir, "hash": dir_summary_map[min_common_dir]["hash"], "summary": dir_summary_map[min_common_dir]["summary"]})
+	else:
+		# 传统逻辑：找父目录为空的所有目录
+		for d, s in sorted(dir_summary_map.items(), key=lambda x: x[0]):
+			parent = Path(d).parent.as_posix()
+			if parent == ".":
+				parent = ""
+			if parent == "":
+				top_dirs.append({"path": d, "hash": s["hash"], "summary": s["summary"]})
 
 	repo_bar = create_progress_bar(total=1, desc="Repo summary", unit="repo")
 	if not top_dirs and file_summaries:
@@ -627,12 +810,14 @@ def main():
 	if repo_bar is not None:
 		repo_bar.close()
 
+	# 构建树形结构
+	root_tree = build_tree_structure(file_summaries, dir_summary_map, repo_summary, repo_hash, min_common_dir)
+	
 	output_obj = {
 		"generated_at": datetime.now(timezone.utc).isoformat(),
 		"repo_hash": repo_hash,
 		"repo_summary": repo_summary,
-		"files": file_summaries,
-		"directories": directories_output,
+		"root": root_tree,
 	}
 
 	with out_index_path.open("w", encoding="utf-8") as f:
