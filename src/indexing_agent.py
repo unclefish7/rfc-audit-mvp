@@ -16,6 +16,22 @@ def normalize_prompt_language(value: str):
 	return "zh" if lang.startswith("zh") else "en"
 
 
+def create_progress_bar(total: int, desc: str, unit: str):
+	"""按需创建进度条。若 tqdm 不可用，则返回 None。"""
+	try:
+		from tqdm import tqdm
+		return tqdm(total=total, desc=desc, unit=unit)
+	except Exception:
+		return None
+
+
+def update_progress_bar(bar, llm_count: int, cache_count: int):
+	if bar is None:
+		return
+	bar.update(1)
+	bar.set_postfix({"llm": llm_count, "cache": cache_count})
+
+
 def stable_hash(text: str):
 	return hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()
 
@@ -483,6 +499,12 @@ def main():
 	file_cache_hits = 0
 	dir_cache_hits = 0
 	repo_cache_hits = 0
+	func_llm_calls = 0
+	file_llm_calls = 0
+	dir_llm_calls = 0
+	repo_llm_calls = 0
+
+	func_bar = create_progress_bar(total=len(function_items), desc="Function summaries", unit="func")
 
 	function_results = []
 	for item in function_items:
@@ -493,6 +515,7 @@ def main():
 			func_cache_hits += 1
 		else:
 			summary = summarize_function(item, max_code_chars=max_code_chars, llm_cfg=llm_cfg)
+			func_llm_calls += 1
 		function_results.append({
 			"file": item.get("file", ""),
 			"name": item.get("name", "<unknown>"),
@@ -501,19 +524,27 @@ def main():
 			"hash": fn_hash,
 			"summary": summary,
 		})
+		update_progress_bar(func_bar, func_llm_calls, func_cache_hits)
+
+	if func_bar is not None:
+		func_bar.close()
 
 	file_map = defaultdict(list)
 	for f in function_results:
 		file_map[f["file"]].append(f)
 
+	file_items = sorted(file_map.items(), key=lambda x: x[0])
+	file_bar = create_progress_bar(total=len(file_items), desc="File summaries", unit="file")
+
 	file_summaries = []
-	for file_path, funcs in sorted(file_map.items(), key=lambda x: x[0]):
+	for file_path, funcs in file_items:
 		file_hash = make_file_hash(file_path, funcs, llm_cfg)
 		if use_cache and file_hash in prev_file_map:
 			file_summary = prev_file_map[file_hash]
 			file_cache_hits += 1
 		else:
 			file_summary = summarize_file(file_path, funcs, llm_cfg)
+			file_llm_calls += 1
 		file_summaries.append({
 			"path": file_path,
 			"hash": file_hash,
@@ -529,10 +560,15 @@ def main():
 				for fn in funcs
 			],
 		})
+		update_progress_bar(file_bar, file_llm_calls, file_cache_hits)
+
+	if file_bar is not None:
+		file_bar.close()
 
 	files_by_dir, subdirs_by_dir, dirs_bottom_up = build_directory_graph(file_summaries)
 	dir_summary_map = {}
 	directories_output = []
+	dir_bar = create_progress_bar(total=len(dirs_bottom_up), desc="Directory summaries", unit="dir")
 
 	for dir_path in dirs_bottom_up:
 		children = []
@@ -547,6 +583,7 @@ def main():
 			dir_cache_hits += 1
 		else:
 			dir_summary = summarize_directory(dir_path, children, llm_cfg)
+			dir_llm_calls += 1
 		dir_summary_map[dir_path] = {"hash": dir_hash, "summary": dir_summary}
 		directories_output.append({
 			"path": dir_path,
@@ -554,6 +591,10 @@ def main():
 			"summary": dir_summary,
 			"children": [{"type": c["type"], "path": c["path"], "summary": c["summary"], "hash": c["hash"]} for c in children],
 		})
+		update_progress_bar(dir_bar, dir_llm_calls, dir_cache_hits)
+
+	if dir_bar is not None:
+		dir_bar.close()
 
 	top_dirs = []
 	for d, s in sorted(dir_summary_map.items(), key=lambda x: x[0]):
@@ -563,6 +604,7 @@ def main():
 		if parent == "":
 			top_dirs.append({"path": d, "hash": s["hash"], "summary": s["summary"]})
 
+	repo_bar = create_progress_bar(total=1, desc="Repo summary", unit="repo")
 	if not top_dirs and file_summaries:
 		pseudo_children = [{"path": f["path"], "hash": f["hash"], "summary": f["summary"]} for f in file_summaries]
 		repo_hash = make_repo_hash(pseudo_children, llm_cfg)
@@ -571,6 +613,7 @@ def main():
 			repo_cache_hits += 1
 		else:
 			repo_summary = summarize_repo(pseudo_children, llm_cfg)
+			repo_llm_calls += 1
 	else:
 		repo_hash = make_repo_hash(top_dirs, llm_cfg)
 		if use_cache and repo_hash in prev_repo_map:
@@ -578,6 +621,11 @@ def main():
 			repo_cache_hits += 1
 		else:
 			repo_summary = summarize_repo(top_dirs, llm_cfg)
+			repo_llm_calls += 1
+
+	update_progress_bar(repo_bar, repo_llm_calls, repo_cache_hits)
+	if repo_bar is not None:
+		repo_bar.close()
 
 	output_obj = {
 		"generated_at": datetime.now(timezone.utc).isoformat(),
@@ -594,6 +642,7 @@ def main():
 	print(f"文件数: {len(file_summaries)}")
 	print(f"目录数: {len(directories_output)}")
 	print(f"缓存命中(function/file/dir/repo): {func_cache_hits}/{file_cache_hits}/{dir_cache_hits}/{repo_cache_hits}")
+	print(f"LLM调用(function/file/dir/repo): {func_llm_calls}/{file_llm_calls}/{dir_llm_calls}/{repo_llm_calls}")
 	print(f"use_cache: {use_cache}")
 	print(f"输出路径: {out_index_path}")
 

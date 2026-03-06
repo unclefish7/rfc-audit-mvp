@@ -1,0 +1,379 @@
+{
+  "rfc": "2236",
+  "source": "data/rfc2236.txt",
+  "generated_at": "2026-03-06T08:11:05.590752+00:00",
+  "properties": [
+    {
+      "id": "rfc2236:1:1",
+      "rfc": "2236",
+      "section": "1",
+      "level": "MUST NOT",
+      "text": "The key words \"MUST\", \"MUST NOT\", \"REQUIRED\", \"SHALL\", \"SHALL NOT\", \"SHOULD\", \"SHOULD NOT\", \"RECOMMENDED\", \"MAY\", and \"OPTIONAL\" in this document are to be interpreted as described in RFC 2119 [RFC 2119].",
+      "source": {
+        "line_start": 44,
+        "line_end": 46
+      }
+    },
+    {
+      "id": "rfc2236:2.3:1",
+      "rfc": "2236",
+      "section": "2.3",
+      "level": "MUST",
+      "text": "When transmitting packets, the checksum MUST be computed and inserted into this field.",
+      "source": {
+        "line_start": 142,
+        "line_end": 147
+      }
+    },
+    {
+      "id": "rfc2236:2.3:2",
+      "rfc": "2236",
+      "section": "2.3",
+      "level": "MUST",
+      "text": "When receiving packets, the checksum MUST be verified before processing a packet.",
+      "source": {
+        "line_start": 142,
+        "line_end": 147
+      }
+    },
+    {
+      "id": "rfc2236:2.5:1",
+      "rfc": "2236",
+      "section": "2.5",
+      "level": "MUST",
+      "text": "As long as the Type is one that is recognized, an IGMPv2 implementation MUST ignore anything past the first 8 octets while processing the packet.",
+      "source": {
+        "line_start": 161,
+        "line_end": 166
+      }
+    },
+    {
+      "id": "rfc2236:3:1",
+      "rfc": "2236",
+      "section": "3",
+      "level": "MUST",
+      "text": "If a multicast router hears a Query message from a router with a lower IP address, it MUST become a Non-Querier on that network.",
+      "source": {
+        "line_start": 186,
+        "line_end": 207
+      }
+    },
+    {
+      "id": "rfc2236:3:2",
+      "rfc": "2236",
+      "section": "3",
+      "level": "SHOULD",
+      "text": "On startup, a router SHOULD send [Startup Query Count] General Queries spaced closely together [Startup Query Interval] in order to quickly and reliably determine membership information.",
+      "source": {
+        "line_start": 186,
+        "line_end": 207
+      }
+    },
+    {
+      "id": "rfc2236:3:3",
+      "rfc": "2236",
+      "section": "3",
+      "level": "SHOULD",
+      "text": "When a host leaves a multicast group, if it was the last host to reply to a Query with a Membership Report for that group, it SHOULD send a Leave Group message to the all-routers multicast group (224.0.0.2).",
+      "source": {
+        "line_start": 254,
+        "line_end": 267
+      }
+    },
+    {
+      "id": "rfc2236:3:4",
+      "rfc": "2236",
+      "section": "3",
+      "level": "MAY",
+      "text": "If it was not the last host to reply to a Query, it MAY send nothing as there must be another member on the subnet.",
+      "source": {
+        "line_start": 254,
+        "line_end": 267
+      }
+    },
+    {
+      "id": "rfc2236:3:5",
+      "rfc": "2236",
+      "section": "3",
+      "level": "MAY",
+      "text": "This is an optimization to reduce traffic; a host without sufficient storage to remember whether or not it was the last host to reply MAY always send a Leave Group message when it leaves a group.",
+      "source": {
+        "line_start": 254,
+        "line_end": 267
+      }
+    },
+    {
+      "id": "rfc2236:3:6",
+      "rfc": "2236",
+      "section": "3",
+      "level": "SHOULD",
+      "text": "Routers SHOULD accept a Leave Group message addressed to the group being left, in order to accommodate implementations of an earlier version of this standard.",
+      "source": {
+        "line_start": 254,
+        "line_end": 267
+      }
+    },
+    {
+      "id": "rfc2236:3:7",
+      "rfc": "2236",
+      "section": "3",
+      "level": "MUST",
+      "text": "Non-Queriers MUST ignore Leave Group messages, and Queriers SHOULD ignore Leave Group messages for which there are no group members on the reception interface.",
+      "source": {
+        "line_start": 287,
+        "line_end": 289
+      }
+    },
+    {
+      "id": "rfc2236:4:1",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "This MUST be interpreted as a value of 100 (10 seconds).",
+      "source": {
+        "line_start": 301,
+        "line_end": 303
+      }
+    },
+    {
+      "id": "rfc2236:4:2",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "Therefore, a state variable MUST be kept for each interface, describing whether the multicast Querier on that interface is running IGMPv1 or IGMPv2.",
+      "source": {
+        "line_start": 305,
+        "line_end": 315
+      }
+    },
+    {
+      "id": "rfc2236:4:3",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST NOT",
+      "text": "This variable MUST be based upon whether or not an IGMPv1 query was heard in the last [Version 1 Router Present Timeout] seconds, and MUST NOT be based upon the type of the last Query heard.",
+      "source": {
+        "line_start": 305,
+        "line_end": 315
+      }
+    },
+    {
+      "id": "rfc2236:4:4",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "This state variable MUST be used to decide what type of Membership Reports to send for unsolicited Membership Reports as well as Membership Reports in response to Queries.",
+      "source": {
+        "line_start": 305,
+        "line_end": 315
+      }
+    },
+    {
+      "id": "rfc2236:4:5",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MAY",
+      "text": "An IGMPv2 host MAY suppress Leave Group messages on a network where the Querier is using IGMPv1.",
+      "source": {
+        "line_start": 317,
+        "line_end": 318
+      }
+    },
+    {
+      "id": "rfc2236:4:6",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "If any IGMPv1 routers are present, the querier MUST use IGMPv1.",
+      "source": {
+        "line_start": 324,
+        "line_end": 334
+      }
+    },
+    {
+      "id": "rfc2236:4:7",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "Implementations MAY provide a way for system administrators to enable the use of IGMPv1 on their routers; in the absence of explicit configuration, the configuration MUST default to IGMPv2.",
+      "source": {
+        "line_start": 324,
+        "line_end": 334
+      }
+    },
+    {
+      "id": "rfc2236:4:8",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "When in IGMPv1 mode, routers MUST send Periodic Queries with a Max Response Time of 0, and MUST ignore Leave Group messages.",
+      "source": {
+        "line_start": 324,
+        "line_end": 334
+      }
+    },
+    {
+      "id": "rfc2236:4:9",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "They SHOULD also warn about receiving an IGMPv2 query, although such warnings MUST be rate-limited.",
+      "source": {
+        "line_start": 324,
+        "line_end": 334
+      }
+    },
+    {
+      "id": "rfc2236:4:10",
+      "rfc": "2236",
+      "section": "4",
+      "level": "SHOULD",
+      "text": "If a router is not explicitly configured to use IGMPv1 and hears an IGMPv1 Query, it SHOULD log a warning.",
+      "source": {
+        "line_start": 343,
+        "line_end": 345
+      }
+    },
+    {
+      "id": "rfc2236:4:11",
+      "rfc": "2236",
+      "section": "4",
+      "level": "MUST",
+      "text": "These warnings MUST be rate-limited.",
+      "source": {
+        "line_start": 343,
+        "line_end": 345
+      }
+    },
+    {
+      "id": "rfc2236:5:1",
+      "rfc": "2236",
+      "section": "5",
+      "level": "MUST",
+      "text": "The host MUST allow its Membership Report to be suppressed by either a Version 1 Membership Report or a Version 2 Membership Report.",
+      "source": {
+        "line_start": 353,
+        "line_end": 355
+      }
+    },
+    {
+      "id": "rfc2236:5:2",
+      "rfc": "2236",
+      "section": "5",
+      "level": "MUST",
+      "text": "If a router receives a Version 1 Membership Report, it MUST set a timer to note that there are version 1 hosts present which are members of the group for which it heard the report.",
+      "source": {
+        "line_start": 361,
+        "line_end": 364
+      }
+    },
+    {
+      "id": "rfc2236:5:3",
+      "rfc": "2236",
+      "section": "5",
+      "level": "MUST",
+      "text": "If there are version 1 hosts present for a particular group, a router MUST ignore any Leave Group messages that it receives for that group.",
+      "source": {
+        "line_start": 366,
+        "line_end": 368
+      }
+    },
+    {
+      "id": "rfc2236:6:1",
+      "rfc": "2236",
+      "section": "6",
+      "level": "SHOULD",
+      "text": "If the interface state says the Querier is running IGMPv1, this action SHOULD be skipped.",
+      "source": {
+        "line_start": 455,
+        "line_end": 459
+      }
+    },
+    {
+      "id": "rfc2236:6:2",
+      "rfc": "2236",
+      "section": "6",
+      "level": "MAY",
+      "text": "If the flag saying we were the last host to report is cleared, this action MAY be skipped.",
+      "source": {
+        "line_start": 455,
+        "line_end": 459
+      }
+    },
+    {
+      "id": "rfc2236:8:1",
+      "rfc": "2236",
+      "section": "8",
+      "level": "MUST",
+      "text": "If non-default settings are used, they MUST be consistent among all routers on a single link.",
+      "source": {
+        "line_start": 937,
+        "line_end": 940
+      }
+    },
+    {
+      "id": "rfc2236:8.1:1",
+      "rfc": "2236",
+      "section": "8.1",
+      "level": "MUST NOT",
+      "text": "The Robustness Variable MUST NOT be zero, and SHOULD NOT be one.",
+      "source": {
+        "line_start": 944,
+        "line_end": 948
+      }
+    },
+    {
+      "id": "rfc2236:8.4:1",
+      "rfc": "2236",
+      "section": "8.4",
+      "level": "MUST",
+      "text": "This value MUST be ((the Robustness Variable) times (the Query Interval)) plus (one Query Response Interval).",
+      "source": {
+        "line_start": 981,
+        "line_end": 984
+      }
+    },
+    {
+      "id": "rfc2236:8.5:1",
+      "rfc": "2236",
+      "section": "8.5",
+      "level": "MUST",
+      "text": "This value MUST be ((the Robustness Variable) times (the Query Interval)) plus (one half of one Query Response Interval).",
+      "source": {
+        "line_start": 988,
+        "line_end": 992
+      }
+    },
+    {
+      "id": "rfc2236:9:1",
+      "rfc": "2236",
+      "section": "9",
+      "level": "SHOULD",
+      "text": "A router SHOULD accept Leave Messages addressed to the group being left in the interests of backwards compatibility with such hosts.",
+      "source": {
+        "line_start": 1056,
+        "line_end": 1061
+      }
+    },
+    {
+      "id": "rfc2236:9:2",
+      "rfc": "2236",
+      "section": "9",
+      "level": "MUST",
+      "text": "In all cases, however, hosts MUST send to the ALL-ROUTERS address to be compliant with this specification.",
+      "source": {
+        "line_start": 1056,
+        "line_end": 1061
+      }
+    }
+  ],
+  "stats": {
+    "count": 33,
+    "levels": {
+      "MUST NOT": 3,
+      "MUST": 20,
+      "SHOULD": 6,
+      "MAY": 4
+    }
+  }
+}
