@@ -12,6 +12,6 @@ git submodule update --init --recursive
 conda create -n rfcaudit python=3.11 -y
 conda activate rfcaudit
 pip install tree_sitter tree_sitter_languages rich pydantic tqdm
-pip install pyyaml
+pip install pyyaml requests
 sudo apt install -y ripgrep
 ```

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -8,6 +9,257 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+
+
+def normalize_prompt_language(value: str):
+	lang = (value or "en").strip().lower()
+	return "zh" if lang.startswith("zh") else "en"
+
+
+def stable_hash(text: str):
+	return hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()
+
+
+def make_function_hash(item: dict, code: str, llm_cfg: dict):
+	basis = {
+		"file": item.get("file", ""),
+		"name": item.get("name", "<unknown>"),
+		"start_line": int(item.get("start_line", 0)),
+		"end_line": int(item.get("end_line", 0)),
+		"code": code,
+		"prompt_language": llm_cfg["prompt_language"],
+		"model": llm_cfg["model"],
+		"prompt_schema": "v1",
+	}
+	return stable_hash(json.dumps(basis, ensure_ascii=False, sort_keys=True))
+
+
+def make_file_hash(file_path: str, function_rows: list, llm_cfg: dict):
+	basis = {
+		"path": file_path,
+		"functions": [
+			{
+				"name": fn["name"],
+				"start_line": fn["start_line"],
+				"end_line": fn["end_line"],
+				"hash": fn["hash"],
+			}
+			for fn in function_rows
+		],
+		"prompt_language": llm_cfg["prompt_language"],
+		"model": llm_cfg["model"],
+		"prompt_schema": "v1",
+	}
+	return stable_hash(json.dumps(basis, ensure_ascii=False, sort_keys=True))
+
+
+def make_directory_hash(dir_path: str, children: list, llm_cfg: dict):
+	basis = {
+		"path": dir_path,
+		"children": [
+			{
+				"type": c["type"],
+				"path": c["path"],
+				"hash": c["hash"],
+			}
+			for c in children
+		],
+		"prompt_language": llm_cfg["prompt_language"],
+		"model": llm_cfg["model"],
+		"prompt_schema": "v1",
+	}
+	return stable_hash(json.dumps(basis, ensure_ascii=False, sort_keys=True))
+
+
+def make_repo_hash(top_dirs: list, llm_cfg: dict):
+	basis = {
+		"top_directories": [{"path": d["path"], "hash": d["hash"]} for d in top_dirs],
+		"prompt_language": llm_cfg["prompt_language"],
+		"model": llm_cfg["model"],
+		"prompt_schema": "v1",
+	}
+	return stable_hash(json.dumps(basis, ensure_ascii=False, sort_keys=True))
+
+
+def load_previous_cache(index_path: Path, use_cache: bool):
+	if not use_cache or not index_path.exists():
+		return {}, {}, {}, {}
+	try:
+		with index_path.open("r", encoding="utf-8") as f:
+			data = json.load(f)
+	except Exception:
+		return {}, {}, {}, {}
+
+	prev_func_map = {}
+	for file_item in data.get("files", []):
+		for fn in file_item.get("functions", []):
+			fn_hash = fn.get("hash")
+			if fn_hash and fn.get("summary"):
+				prev_func_map[fn_hash] = fn.get("summary")
+
+	prev_file_map = {}
+	for file_item in data.get("files", []):
+		file_hash = file_item.get("hash")
+		if file_hash and file_item.get("summary"):
+			prev_file_map[file_hash] = file_item.get("summary")
+
+	prev_dir_map = {}
+	for dir_item in data.get("directories", []):
+		dir_hash = dir_item.get("hash")
+		if dir_hash and dir_item.get("summary"):
+			prev_dir_map[dir_hash] = dir_item.get("summary")
+
+	prev_repo_map = {}
+	repo_hash = data.get("repo_hash")
+	repo_summary = data.get("repo_summary")
+	if repo_hash and repo_summary:
+		prev_repo_map[repo_hash] = repo_summary
+
+	return prev_func_map, prev_file_map, prev_dir_map, prev_repo_map
+
+
+def build_function_prompt(func_item: dict, code: str, prompt_language: str):
+	if prompt_language == "zh":
+		return (
+			"[Function-level Summary]\n"
+			"请总结下面这段源代码内容: { Section }\n"
+			"请用1-2句话总结该片段。\n\n"
+			"Constraints:\n"
+			"- 聚焦行为、关键输入输出和副作用。\n"
+			"- 避免空泛表述。\n"
+			"- 仅输出纯文本。\n\n"
+			f"Function Name: {func_item.get('name', '<unknown>')}\n"
+			f"File: {func_item.get('file', '')}\n"
+			f"Line Range: {func_item.get('start_line', 0)}-{func_item.get('end_line', 0)}\n"
+			"{ Section }:\n"
+			f"{code}"
+		)
+	return (
+		"[Function-level Summary]\n"
+		"Summarize the following section from source code: { Section }\n"
+		"Write a 1-2 sentence summary of this section.\n\n"
+		"Constraints:\n"
+		"- Focus on behavior, key inputs/outputs, and side effects.\n"
+		"- Be precise and avoid generic statements.\n"
+		"- Output plain text only.\n\n"
+		f"Function Name: {func_item.get('name', '<unknown>')}\n"
+		f"File: {func_item.get('file', '')}\n"
+		f"Line Range: {func_item.get('start_line', 0)}-{func_item.get('end_line', 0)}\n"
+		"{ Section }:\n"
+		f"{code}"
+	)
+
+
+def build_file_prompt(file_path: str, function_items: list, prompt_language: str):
+	if prompt_language == "zh":
+		lines = [
+			"[File-level Summary]",
+			"下面是一个文件中的函数及其摘要: { Function Summaries }",
+			"请基于上述函数摘要，写一段该文件摘要。",
+			"",
+			"Constraints:",
+			"- 强调文件层面的职责与协作关系。",
+			"- 避免机械重复函数摘要。",
+			"- 仅输出纯文本。",
+			"",
+			f"File: {file_path}",
+			"{ Function Summaries }:",
+		]
+		for item in function_items:
+			lines.append(f"- {item['name']} ({item['start_line']}-{item['end_line']}): {item['summary']}")
+		return "\n".join(lines)
+
+	lines = [
+		"[File-level Summary]",
+		"Here is a list of functions in a file and their summaries: { Function Summaries }",
+		"Write a paragraph summary of this file based on the above functions.",
+		"",
+		"Constraints:",
+		"- Highlight file-level responsibility and interaction patterns.",
+		"- Avoid repeating identical phrases from function summaries.",
+		"- Output plain text only.",
+		"",
+		f"File: {file_path}",
+		"{ Function Summaries }:",
+	]
+	for item in function_items:
+		lines.append(f"- {item['name']} ({item['start_line']}-{item['end_line']}): {item['summary']}")
+	return "\n".join(lines)
+
+
+def build_directory_prompt(dir_path: str, children: list, prompt_language: str):
+	title = dir_path if dir_path else "."
+	if prompt_language == "zh":
+		lines = [
+			"[Directory-level Summary]",
+			"下面是某目录下文件或子目录及其摘要:",
+			"{ File or Sub-directory Summaries }",
+			"请基于以上摘要写一段目录级总结。",
+			"",
+			"Constraints:",
+			"- 描述目录层面的整体职责。",
+			"- 必要时点出关键子项作用。",
+			"- 仅输出纯文本。",
+			"",
+			f"Directory: {title}",
+			"{ File or Sub-directory Summaries }:",
+		]
+		for child in children:
+			lines.append(f"- [{child['type']}] {child['path']}: {child['summary']}")
+		return "\n".join(lines)
+
+	lines = [
+		"[Directory-level Summary]",
+		"Here is a list of files or sub-directories under a directory and their summaries:",
+		"{ File or Sub-directory Summaries }",
+		"Write a paragraph summary of this directory based on the summaries above.",
+		"",
+		"Constraints:",
+		"- Describe cohesive responsibility at directory level.",
+		"- Mention important child roles if relevant.",
+		"- Output plain text only.",
+		"",
+		f"Directory: {title}",
+		"{ File or Sub-directory Summaries }:",
+	]
+	for child in children:
+		lines.append(f"- [{child['type']}] {child['path']}: {child['summary']}")
+	return "\n".join(lines)
+
+
+def build_repo_prompt(top_dirs: list, prompt_language: str):
+	if prompt_language == "zh":
+		lines = [
+			"[Repository-level Summary]",
+			"下面是仓库顶层目录及其摘要: { Directory Summaries }",
+			"请基于这些目录摘要生成仓库级摘要。",
+			"",
+			"Constraints:",
+			"- 概括仓库核心目标与主要模块。",
+			"- 保持技术性与简洁性。",
+			"- 仅输出纯文本。",
+			"",
+			"{ Directory Summaries }:",
+		]
+		for item in top_dirs:
+			lines.append(f"- {item['path']}: {item['summary']}")
+		return "\n".join(lines)
+
+	lines = [
+		"[Repository-level Summary]",
+		"Here is a list of top-level directories and their summaries: { Directory Summaries }",
+		"Write a concise repository summary based on the above directory summaries.",
+		"",
+		"Constraints:",
+		"- Describe the repository's core purpose and major components.",
+		"- Keep it technical and concise.",
+		"- Output plain text only.",
+		"",
+		"{ Directory Summaries }:",
+	]
+	for item in top_dirs:
+		lines.append(f"- {item['path']}: {item['summary']}")
+	return "\n".join(lines)
 
 
 def load_env_file(env_path: Path):
@@ -49,18 +301,23 @@ def truncate_code(code: str, max_chars: int):
 	return code[:max_chars] + "\n...<truncated>"
 
 
-def call_llm(prompt: str, model: str, api_key: str, base_url: str, temperature: float, max_tokens: int, timeout_sec: int):
+def call_llm(prompt: str, model: str, api_key: str, base_url: str, temperature: float, max_tokens: int, timeout_sec: int, prompt_language: str):
 	try:
 		import requests
 	except ImportError:
 		print("[ERROR] 缺少 requests，请先执行: pip install requests")
 		return "ERROR: requests not installed"
 
+	if prompt_language == "zh":
+		system_content = "你是一个网络协议代码分析助手。请输出简洁、准确、技术化的中文摘要。"
+	else:
+		system_content = "You summarize C networking code in concise, accurate technical English."
+
 	endpoint = base_url.rstrip("/") + "/chat/completions"
 	payload = {
 		"model": model,
 		"messages": [
-			{"role": "system", "content": "You summarize C networking code in concise technical Chinese."},
+			{"role": "system", "content": system_content},
 			{"role": "user", "content": prompt},
 		],
 		"temperature": temperature,
@@ -84,14 +341,7 @@ def call_llm(prompt: str, model: str, api_key: str, base_url: str, temperature: 
 
 def summarize_function(func_item: dict, max_code_chars: int, llm_cfg: dict):
 	code = truncate_code(func_item.get("code", ""), max_code_chars)
-	prompt = (
-		"请用1-2句中文总结这个C函数的语义、输入输出与副作用，避免空话。\n\n"
-		f"函数名: {func_item.get('name', '<unknown>')}\n"
-		f"文件: {func_item.get('file', '')}\n"
-		f"行号: {func_item.get('start_line', 0)}-{func_item.get('end_line', 0)}\n"
-		"代码:\n"
-		f"{code}"
-	)
+	prompt = build_function_prompt(func_item, code, llm_cfg["prompt_language"])
 	return call_llm(
 		prompt=prompt,
 		model=llm_cfg["model"],
@@ -100,14 +350,12 @@ def summarize_function(func_item: dict, max_code_chars: int, llm_cfg: dict):
 		temperature=llm_cfg["temperature"],
 		max_tokens=llm_cfg["max_tokens"],
 		timeout_sec=llm_cfg["timeout_sec"],
+		prompt_language=llm_cfg["prompt_language"],
 	)
 
 
 def summarize_file(file_path: str, function_items: list, llm_cfg: dict):
-	lines = [f"文件: {file_path}", "以下是该文件函数摘要："]
-	for f in function_items:
-		lines.append(f"- {f['name']} ({f['start_line']}-{f['end_line']}): {f['summary']}")
-	prompt = "请基于以下函数摘要，生成该文件的一段中文语义摘要（3-5句）。\n\n" + "\n".join(lines)
+	prompt = build_file_prompt(file_path, function_items, llm_cfg["prompt_language"])
 	return call_llm(
 		prompt=prompt,
 		model=llm_cfg["model"],
@@ -116,15 +364,12 @@ def summarize_file(file_path: str, function_items: list, llm_cfg: dict):
 		temperature=llm_cfg["temperature"],
 		max_tokens=llm_cfg["max_tokens"],
 		timeout_sec=llm_cfg["timeout_sec"],
+		prompt_language=llm_cfg["prompt_language"],
 	)
 
 
 def summarize_directory(dir_path: str, children: list, llm_cfg: dict):
-	title = dir_path if dir_path else "."
-	lines = [f"目录: {title}", "children 摘要："]
-	for child in children:
-		lines.append(f"- [{child['type']}] {child['path']}: {child['summary']}")
-	prompt = "请基于该目录的 children 摘要，生成目录级语义摘要（3-5句中文）。\n\n" + "\n".join(lines)
+	prompt = build_directory_prompt(dir_path, children, llm_cfg["prompt_language"])
 	return call_llm(
 		prompt=prompt,
 		model=llm_cfg["model"],
@@ -133,14 +378,12 @@ def summarize_directory(dir_path: str, children: list, llm_cfg: dict):
 		temperature=llm_cfg["temperature"],
 		max_tokens=llm_cfg["max_tokens"],
 		timeout_sec=llm_cfg["timeout_sec"],
+		prompt_language=llm_cfg["prompt_language"],
 	)
 
 
 def summarize_repo(top_dirs: list, llm_cfg: dict):
-	lines = ["仓库顶层目录摘要："]
-	for item in top_dirs:
-		lines.append(f"- {item['path']}: {item['summary']}")
-	prompt = "请基于顶层目录摘要，生成仓库级语义摘要（5-8句中文）。\n\n" + "\n".join(lines)
+	prompt = build_repo_prompt(top_dirs, llm_cfg["prompt_language"])
 	return call_llm(
 		prompt=prompt,
 		model=llm_cfg["model"],
@@ -149,6 +392,7 @@ def summarize_repo(top_dirs: list, llm_cfg: dict):
 		temperature=llm_cfg["temperature"],
 		max_tokens=llm_cfg["max_tokens"],
 		timeout_sec=llm_cfg["timeout_sec"],
+		prompt_language=llm_cfg["prompt_language"],
 	)
 
 
@@ -204,6 +448,7 @@ def main():
 		"api_key": api_key,
 		"base_url": base_url,
 		"model": llm_cfg_raw.get("model", "deepseek-chat"),
+		"prompt_language": normalize_prompt_language(llm_cfg_raw.get("prompt_language", "en")),
 		"temperature": float(llm_cfg_raw.get("temperature", 0.0)),
 		"max_tokens": int(llm_cfg_raw.get("max_tokens", 512)),
 		"timeout_sec": int(llm_cfg_raw.get("timeout_sec", 60)),
@@ -214,8 +459,10 @@ def main():
 
 	in_functions_name = config.get("indexing", {}).get("in_functions_json") or config["extract_functions"]["out_json"]
 	out_index_name = config.get("indexing", {}).get("out_index_json", "index.json")
+	use_cache = bool(config.get("indexing", {}).get("use_cache", False))
 	in_functions_path = outputs_dir / in_functions_name
 	out_index_path = outputs_dir / out_index_name
+	prev_func_map, prev_file_map, prev_dir_map, prev_repo_map = load_previous_cache(out_index_path, use_cache)
 
 	if not in_functions_path.exists():
 		print(f"[ERROR] 输入文件不存在: {in_functions_path}")
@@ -232,14 +479,26 @@ def main():
 	if limit > 0:
 		function_items = function_items[:limit]
 
+	func_cache_hits = 0
+	file_cache_hits = 0
+	dir_cache_hits = 0
+	repo_cache_hits = 0
+
 	function_results = []
 	for item in function_items:
-		summary = summarize_function(item, max_code_chars=max_code_chars, llm_cfg=llm_cfg)
+		code = truncate_code(item.get("code", ""), max_code_chars)
+		fn_hash = make_function_hash(item, code, llm_cfg)
+		if use_cache and fn_hash in prev_func_map:
+			summary = prev_func_map[fn_hash]
+			func_cache_hits += 1
+		else:
+			summary = summarize_function(item, max_code_chars=max_code_chars, llm_cfg=llm_cfg)
 		function_results.append({
 			"file": item.get("file", ""),
 			"name": item.get("name", "<unknown>"),
 			"start_line": int(item.get("start_line", 0)),
 			"end_line": int(item.get("end_line", 0)),
+			"hash": fn_hash,
 			"summary": summary,
 		})
 
@@ -249,15 +508,22 @@ def main():
 
 	file_summaries = []
 	for file_path, funcs in sorted(file_map.items(), key=lambda x: x[0]):
-		file_summary = summarize_file(file_path, funcs, llm_cfg)
+		file_hash = make_file_hash(file_path, funcs, llm_cfg)
+		if use_cache and file_hash in prev_file_map:
+			file_summary = prev_file_map[file_hash]
+			file_cache_hits += 1
+		else:
+			file_summary = summarize_file(file_path, funcs, llm_cfg)
 		file_summaries.append({
 			"path": file_path,
+			"hash": file_hash,
 			"summary": file_summary,
 			"functions": [
 				{
 					"name": fn["name"],
 					"start_line": fn["start_line"],
 					"end_line": fn["end_line"],
+					"hash": fn["hash"],
 					"summary": fn["summary"],
 				}
 				for fn in funcs
@@ -271,13 +537,23 @@ def main():
 	for dir_path in dirs_bottom_up:
 		children = []
 		for f in sorted(files_by_dir.get(dir_path, []), key=lambda x: x["path"]):
-			children.append({"type": "file", "path": f["path"], "summary": f["summary"]})
+			children.append({"type": "file", "path": f["path"], "hash": f["hash"], "summary": f["summary"]})
 		for d in sorted(subdirs_by_dir.get(dir_path, [])):
 			if d in dir_summary_map:
-				children.append({"type": "directory", "path": d, "summary": dir_summary_map[d]})
-		dir_summary = summarize_directory(dir_path, children, llm_cfg)
-		dir_summary_map[dir_path] = dir_summary
-		directories_output.append({"path": dir_path, "summary": dir_summary, "children": children})
+				children.append({"type": "directory", "path": d, "hash": dir_summary_map[d]["hash"], "summary": dir_summary_map[d]["summary"]})
+		dir_hash = make_directory_hash(dir_path, children, llm_cfg)
+		if use_cache and dir_hash in prev_dir_map:
+			dir_summary = prev_dir_map[dir_hash]
+			dir_cache_hits += 1
+		else:
+			dir_summary = summarize_directory(dir_path, children, llm_cfg)
+		dir_summary_map[dir_path] = {"hash": dir_hash, "summary": dir_summary}
+		directories_output.append({
+			"path": dir_path,
+			"hash": dir_hash,
+			"summary": dir_summary,
+			"children": [{"type": c["type"], "path": c["path"], "summary": c["summary"], "hash": c["hash"]} for c in children],
+		})
 
 	top_dirs = []
 	for d, s in sorted(dir_summary_map.items(), key=lambda x: x[0]):
@@ -285,16 +561,27 @@ def main():
 		if parent == ".":
 			parent = ""
 		if parent == "":
-			top_dirs.append({"path": d, "summary": s})
+			top_dirs.append({"path": d, "hash": s["hash"], "summary": s["summary"]})
 
 	if not top_dirs and file_summaries:
-		pseudo_children = [{"path": f["path"], "summary": f["summary"]} for f in file_summaries]
-		repo_summary = summarize_repo(pseudo_children, llm_cfg)
+		pseudo_children = [{"path": f["path"], "hash": f["hash"], "summary": f["summary"]} for f in file_summaries]
+		repo_hash = make_repo_hash(pseudo_children, llm_cfg)
+		if use_cache and repo_hash in prev_repo_map:
+			repo_summary = prev_repo_map[repo_hash]
+			repo_cache_hits += 1
+		else:
+			repo_summary = summarize_repo(pseudo_children, llm_cfg)
 	else:
-		repo_summary = summarize_repo(top_dirs, llm_cfg)
+		repo_hash = make_repo_hash(top_dirs, llm_cfg)
+		if use_cache and repo_hash in prev_repo_map:
+			repo_summary = prev_repo_map[repo_hash]
+			repo_cache_hits += 1
+		else:
+			repo_summary = summarize_repo(top_dirs, llm_cfg)
 
 	output_obj = {
 		"generated_at": datetime.now(timezone.utc).isoformat(),
+		"repo_hash": repo_hash,
 		"repo_summary": repo_summary,
 		"files": file_summaries,
 		"directories": directories_output,
@@ -306,6 +593,8 @@ def main():
 	print(f"函数数: {len(function_results)}")
 	print(f"文件数: {len(file_summaries)}")
 	print(f"目录数: {len(directories_output)}")
+	print(f"缓存命中(function/file/dir/repo): {func_cache_hits}/{file_cache_hits}/{dir_cache_hits}/{repo_cache_hits}")
+	print(f"use_cache: {use_cache}")
 	print(f"输出路径: {out_index_path}")
 
 

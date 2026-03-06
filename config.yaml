@@ -4,22 +4,23 @@ paths:
 
 extract_functions:
   scope_files:
-    - src/core/ipv4/igmp.c
-  out_json: igmp_functions.json
+    - src/core/ipv4/
+  out_json: extracted_functions.json
   max_code_chars: 60000
   include_headers: false
 
 indexing:
-  in_functions_json: igmp_functions.json
+  in_functions_json: extracted_functions.json
   out_index_json: index.json
   limit: 0          # 0 表示不限；调试可设为 5/10
-  use_cache: true   # 若 outputs/index.json 已存在，则复用未变化函数的 summary
+  use_cache: true   # 若 outputs/index.json 已存在，则复用未变化函数/文件/目录/仓库 summary
 
 llm:
   provider: deepseek
-  model: deepseek-chat
+  model: deepseek-reasoner
+  prompt_language: en   # zh 或 en
   temperature: 0.0
-  max_tokens: 512
+  max_tokens: 2048
   # base_url 可选：不同平台可能不一样；如果你知道就填，否则脚本里给默认
   base_url: https://api.deepseek.com
   timeout_sec: 60

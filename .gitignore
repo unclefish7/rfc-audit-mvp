@@ -45,6 +45,7 @@ dmypy.json
 # ========================================
 # 仅忽略索引结果（可再生）
 outputs/index.json
+outputs/extracted_functions.json
 
 # 忽略 runs 目录
 outputs/runs/

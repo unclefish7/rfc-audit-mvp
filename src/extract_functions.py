@@ -16,10 +16,10 @@
 虽非 100% 精确（某些 C11/C23 特性可能遗漏），但可满足常规代码审计需求。
 """
 
-import re
 import json
+import re
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional
 import yaml
 
 
@@ -294,7 +294,7 @@ def extract_functions(file_path: Path, max_code_chars: int) -> List[Dict[str, An
     except Exception as e:
         print(f"    [ERROR] Failed to read {file_path}: {e}")
         return []
-    
+
     try:
         analyzer = CCodeAnalyzer(content)
         functions = analyzer.extract_functions(max_code_chars)
@@ -302,6 +302,45 @@ def extract_functions(file_path: Path, max_code_chars: int) -> List[Dict[str, An
     except Exception as e:
         print(f"    [ERROR] Failed to analyze {file_path}: {e}")
         return []
+
+
+def collect_files_to_process(lwip_root: Path, scope_files: List[str], include_headers: bool) -> List[tuple[str, Path]]:
+    """
+    根据配置项收集待处理文件。
+    支持两种 scope_files 条目：
+    1) 文件路径: src/core/ipv4/igmp.c
+    2) 目录路径: src/core/ipv4/  -> 自动展开该目录下所有 .c（以及可选 .h）
+    """
+    suffixes = {".c"}
+    if include_headers:
+        suffixes.add(".h")
+
+    collected: Dict[str, Path] = {}
+
+    for entry in scope_files:
+        rel_entry = entry.strip().replace("\\", "/")
+        if not rel_entry:
+            continue
+
+        target_path = (lwip_root / rel_entry).resolve()
+
+        if target_path.is_dir():
+            # 目录模式：递归展开目录及所有子目录下的文件
+            for child in sorted(target_path.rglob("*"), key=lambda p: p.as_posix()):
+                if child.is_file() and child.suffix in suffixes:
+                    rel_path = child.relative_to(lwip_root).as_posix()
+                    collected[rel_path] = child
+            continue
+
+        if target_path.is_file():
+            if target_path.suffix in suffixes:
+                rel_path = target_path.relative_to(lwip_root).as_posix()
+                collected[rel_path] = target_path
+            continue
+
+        print(f"[WARN] Path not found: {lwip_root / rel_entry}")
+
+    return [(rel_path, collected[rel_path]) for rel_path in sorted(collected.keys())]
 
 
 def main():
@@ -335,15 +374,8 @@ def main():
     print(f"Include headers: {include_headers}")
     print()
     
-    # 收集所需处理的文件
-    files_to_process = []
-    for scope_file in scope_files:
-        file_path = lwip_root / scope_file
-        if file_path.suffix == '.c' or (include_headers and file_path.suffix == '.h'):
-            if file_path.exists():
-                files_to_process.append((scope_file, file_path))
-            else:
-                print(f"[WARN] File not found: {file_path}")
+    # 收集所需处理的文件（支持 scope_files 中配置目录）
+    files_to_process = collect_files_to_process(lwip_root, scope_files, include_headers)
     
     print(f"Processing {len(files_to_process)} file(s):")
     print()
