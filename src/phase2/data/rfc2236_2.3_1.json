@@ -1,0 +1,245 @@
+{
+  "session_id": "rfc2236:2.3:1",
+  "property": {
+    "id": "rfc2236:2.3:1",
+    "rfc": "2236",
+    "section": "2.3",
+    "level": "MUST",
+    "text": "When transmitting packets, the checksum MUST be computed and inserted into this field."
+  },
+  "context_pool": [
+    {
+      "kind": "function",
+      "path": "src/core/dns.c",
+      "name": "dns_send",
+      "content": "dns_send(u8_t idx)\n{\n  err_t err;\n  struct dns_hdr hdr;\n  struct dns_query qry;\n  struct pbuf *p;\n  u16_t query_idx, copy_len;\n  const char *hostname, *hostname_part;\n  u8_t n;\n  u8_t pcb_idx;\n  struct dns_table_entry *entry = &dns_table[idx];\n\n  LWIP_DEBUGF(DNS_DEBUG, (\"dns_send: dns_servers[%\"U16_F\"] \\\"%s\\\": request\\n\",\n                          (u16_t)(entry->server_idx), entry->name));\n  LWIP_ASSERT(\"dns server out of array\", entry->server_idx < DNS_MAX_SERVERS);\n  if (ip_addr_isany_val(dns_servers[entry->server_idx])\n#if LWIP_DNS_SUPPORT_MDNS_QUERIES\n      && !entry->is_mdns\n#endif\n     ) {\n    /* DNS server not valid anymore, e.g. PPP netif has been shut down */\n    /* call specified callback function if provided */\n    dns_call_found(idx, NULL);\n    /* flush this entry */\n    entry->state = DNS_STATE_UNUSED;\n    return ERR_OK;\n  }\n\n  /* if here, we have either a new query or a retry on a previous query to process */\n  p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)(SIZEOF_DNS_HDR + strlen(entry->name) + 2 +\n                                         SIZEOF_DNS_QUERY), PBUF_RAM);\n  if (p != NULL) {\n    const ip_addr_t *dst;\n    u16_t dst_port;\n    /* fill dns header */\n    memset(&hdr, 0, SIZEOF_DNS_HDR);\n    hdr.id = lwip_htons(entry->txid);\n    hdr.flags1 = DNS_FLAG1_RD;\n    hdr.numquestions = PP_HTONS(1);\n    pbuf_take(p, &hdr, SIZEOF_DNS_HDR);\n    hostname = entry->name;\n    --hostname;\n\n    /* convert hostname into suitable query format. */\n    query_idx = SIZEOF_DNS_HDR;\n    do {\n      ++hostname;\n      hostname_part = hostname;\n      for (n = 0; *hostname != '.' && *hostname != 0; ++hostname) {\n        ++n;\n      }\n      copy_len = (u16_t)(hostname - hostname_part);\n      if (query_idx + n + 1 > 0xFFFF) {\n        /* u16_t overflow */\n        goto overflow_return;\n      }\n      pbuf_put_at(p, query_idx, n);\n      pbuf_take_at(p, hostname_part, copy_len, (u16_t)(query_idx + 1));\n      query_idx = (u16_t)(query_idx + n + 1);\n    } while (*hostname != 0);\n    pbuf_put_at(p, query_idx, 0);\n    query_idx++;\n\n    /* fill dns query */\n    if (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype)) {\n      qry.type = PP_HTONS(DNS_RRTYPE_AAAA);\n    } else {\n      qry.type = PP_HTONS(DNS_RRTYPE_A);\n    }\n    qry.cls = PP_HTONS(DNS_RRCLASS_IN);\n    pbuf_take_at(p, &qry, SIZEOF_DNS_QUERY, query_idx);\n\n#if ((LWIP_DNS_SECURE & LWIP_DNS_SECURE_RAND_SRC_PORT) != 0)\n    pcb_idx = entry->pcb_idx;\n#else\n    pcb_idx = 0;\n#endif\n    /* send dns packet */\n    LWIP_DEBUGF(DNS_DEBUG, (\"sending DNS request ID %d for name \\\"%s\\\" to server %d\\r\\n\",\n                            entry->txid, entry->name, entry->server_idx));\n#if LWIP_DNS_SUPPORT_MDNS_QUERIES\n    if (entry->is_mdns) {\n      dst_port = DNS_MQUERY_PORT;\n#if LWIP_IPV6\n      if (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype)) {\n        dst = &dns_mquery_v6group;\n      }\n#endif\n#if LWIP_IPV4 && LWIP_IPV6\n      else\n#endif\n#if LWIP_IPV4\n      {\n        dst = &dns_mquery_v4group;\n      }\n#endif\n    } else\n#endif /* LWIP_DNS_SUPPORT_MDNS_QUERIES */\n    {\n      dst_port = DNS_SERVER_PORT;\n      dst = &dns_servers[entry->server_idx];\n    }\n    err = udp_sendto(dns_pcbs[pcb_idx], p, dst, dst_port);\n\n    /* free pbuf */\n    pbuf_free(p);\n  } else {\n    err = ERR_MEM;\n  }\n\n  return err;\noverflow_return:\n  pbuf_free(p);\n  return ERR_VAL;\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/dns.c",
+      "name": "dns_recv",
+      "content": "dns_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port)\n{\n  u8_t i;\n  u16_t txid;\n  u16_t res_idx;\n  struct dns_hdr hdr;\n  struct dns_answer ans;\n  struct dns_query qry;\n  u16_t nquestions, nanswers;\n\n  LWIP_UNUSED_ARG(arg);\n  LWIP_UNUSED_ARG(pcb);\n  LWIP_UNUSED_ARG(port);\n\n  /* is the dns message big enough ? */\n  if (p->tot_len < (SIZEOF_DNS_HDR + SIZEOF_DNS_QUERY)) {\n    LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: pbuf too small\\n\"));\n    /* free pbuf and return */\n    goto ignore_packet;\n  }\n\n  /* copy dns payload inside static buffer for processing */\n  if (pbuf_copy_partial(p, &hdr, SIZEOF_DNS_HDR, 0) == SIZEOF_DNS_HDR) {\n    /* Match the ID in the DNS header with the name table. */\n    txid = lwip_htons(hdr.id);\n    for (i = 0; i < DNS_TABLE_SIZE; i++) {\n      struct dns_table_entry *entry = &dns_table[i];\n      if ((entry->state == DNS_STATE_ASKING) &&\n          (entry->txid == txid)) {\n\n        /* We only care about the question(s) and the answers. The authrr\n           and the extrarr are simply discarded. */\n        nquestions = lwip_htons(hdr.numquestions);\n        nanswers   = lwip_htons(hdr.numanswers);\n\n        /* Check for correct response. */\n        if ((hdr.flags1 & DNS_FLAG1_RESPONSE) == 0) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": not a response\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n        if (nquestions != 1) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response not match to query\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n\n#if LWIP_DNS_SUPPORT_MDNS_QUERIES\n        if (!entry->is_mdns)\n#endif /* LWIP_DNS_SUPPORT_MDNS_QUERIES */\n        {\n          /* Check whether response comes from the same network address to which the\n             question was sent. (RFC 5452) */\n          if (!ip_addr_eq(addr, &dns_servers[entry->server_idx])) {\n            goto ignore_packet; /* ignore this packet */\n          }\n        }\n\n        /* Check if the name in the \"question\" part match with the name in the entry and\n           skip it if equal. */\n        res_idx = dns_compare_name(entry->name, p, SIZEOF_DNS_HDR);\n        if (res_idx == 0xFFFF) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response not match to query\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n\n        /* check if \"question\" part matches the request */\n        if (pbuf_copy_partial(p, &qry, SIZEOF_DNS_QUERY, res_idx) != SIZEOF_DNS_QUERY) {\n          goto ignore_packet; /* ignore this packet */\n        }\n        if ((qry.cls != PP_HTONS(DNS_RRCLASS_IN)) ||\n            (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype) && (qry.type != PP_HTONS(DNS_RRTYPE_AAAA))) ||\n            (!LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype) && (qry.type != PP_HTONS(DNS_RRTYPE_A)))) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response not match to query\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n        /* skip the rest of the \"question\" part */\n        if (res_idx + SIZEOF_DNS_QUERY > 0xFFFF) {\n          goto ignore_packet;\n        }\n        res_idx = (u16_t)(res_idx + SIZEOF_DNS_QUERY);\n\n        /* Check for error. If so, call callback to inform. */\n        if (hdr.flags2 & DNS_FLAG2_ERR_MASK) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": error in flags\\n\", entry->name));\n\n          /* if there is another backup DNS server to try\n           * then don't stop the DNS request\n           */\n          if (dns_backupserver_available(entry)) {\n            /* avoid retrying the same server */\n            entry->retries = DNS_MAX_RETRIES-1;\n            entry->tmr     = 1;\n\n            /* contact next available server for this entry */\n            dns_check_entry(i);\n\n            goto ignore_packet;\n          }\n        } else {\n          while ((nanswers > 0) && (res_idx < p->tot_len)) {\n            /* skip answer resource record's host name */\n            res_idx = dns_skip_name(p, res_idx);\n            if (res_idx == 0xFFFF) {\n              goto ignore_packet; /* ignore this packet */\n            }\n\n            /* Check for IP address type and Internet class. Others are discarded. */\n            if (pbuf_copy_partial(p, &ans, SIZEOF_DNS_ANSWER, res_idx) != SIZEOF_DNS_ANSWER) {\n              goto ignore_packet; /* ignore this packet */\n            }\n            if (res_idx + SIZEOF_DNS_ANSWER > 0xFFFF) {\n              goto ignore_packet;\n            }\n            res_idx = (u16_t)(res_idx + SIZEOF_DNS_ANSWER);\n\n            if (ans.cls == PP_HTONS(DNS_RRCLASS_IN)) {\n#if LWIP_IPV4\n              if ((ans.type == PP_HTONS(DNS_RRTYPE_A)) && (ans.len == PP_HTONS(sizeof(ip4_addr_t)))) {\n#if LWIP_IPV4 && LWIP_IPV6\n                if (!LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype))\n#endif /* LWIP_IPV4 && LWIP_IPV6 */\n                {\n                  ip4_addr_t ip4addr;\n                  /* read the IP address after answer resource record's header */\n                  if (pbuf_copy_partial(p, &ip4addr, sizeof(ip4_addr_t), res_idx) != sizeof(ip4_addr_t)) {\n                    goto ignore_packet; /* ignore this packet */\n                  }\n                  ip_addr_copy_from_ip4(dns_table[i].ipaddr, ip4addr);\n                  pbuf_free(p);\n                  /* handle correct response */\n                  dns_correct_response(i, lwip_ntohl(ans.ttl));\n                  return;\n                }\n              }\n#endif /* LWIP_IPV4 */\n#if LWIP_IPV6\n              if ((ans.type == PP_HTONS(DNS_RRTYPE_AAAA)) && (ans.len == PP_HTONS(sizeof(ip6_addr_p_t)))) {\n#if LWIP_IPV4 && LWIP_IPV6\n                if (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype))\n#endif /* LWIP_IPV4 && LWIP_IPV6 */\n                {\n                  ip6_addr_p_t ip6addr;\n                  /* read the IP address after answer resource record's header */\n                  if (pbuf_copy_partial(p, &ip6addr, sizeof(ip6_addr_p_t), res_idx) != sizeof(ip6_addr_p_t)) {\n                    goto ignore_packet; /* ignore this packet */\n                  }\n                  /* @todo: scope ip6addr? Might be required for link-local addresses at least? */\n                  ip_addr_copy_from_ip6_packed(dns_table[i].ipaddr, ip6addr);\n                  pbuf_free(p);\n                  /* handle correct response */\n                  dns_correct_response(i, lwip_ntohl(ans.ttl));\n                  return;\n                }\n              }\n#endif /* LWIP_IPV6 */\n            }\n            /* skip this answer */\n            if ((int)(res_idx + lwip_htons(ans.len)) > 0xFFFF) {\n              goto ignore_packet; /* ignore this packet */\n            }\n            res_idx = (u16_t)(res_idx + lwip_htons(ans.len));\n            --nanswers;\n          }\n#if LWIP_IPV4 && LWIP_IPV6\n          if ((entry->reqaddrtype == LWIP_DNS_ADDRTYPE_IPV4_IPV6) ||\n              (entry->reqaddrtype == LWIP_DNS_ADDRTYPE_IPV6_IPV4)) {\n            if (entry->reqaddrtype == LWIP_DNS_ADDRTYPE_IPV4_IPV6) {\n              /* IPv4 failed, try IPv6 */\n              dns_table[i].reqaddrtype = LWIP_DNS_ADDRTYPE_IPV6;\n            } else {\n              /* IPv6 failed, try IPv4 */\n              dns_table[i].reqaddrtype = LWIP_DNS_ADDRTYPE_IPV4;\n            }\n            pbuf_free(p);\n            dns_table[i].state = DNS_STATE_NEW;\n            dns_check_entry(i);\n            return;\n          }\n#endif /* LWIP_IPV4 && LWIP_IPV6 */\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": error in response\\n\", entry->name));\n        }\n        /* call callback to indicate error, clean up memory and return */\n        pbuf_free(p);\n        dns_call_found(i, NULL);\n        dns_table[i].state = DNS_STATE_UNUSED;\n        return;\n      }\n    }\n  }\n\nignore_packet:\n  /* deallocate memory and return */\n  pbuf_free(p);\n  return;\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/dns.c",
+      "name": "dns_correct_response",
+      "content": "dns_correct_response(u8_t idx, u32_t ttl)\n{\n  struct dns_table_entry *entry = &dns_table[idx];\n\n  entry->state = DNS_STATE_DONE;\n\n  LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response = \", entry->name));\n  ip_addr_debug_print_val(DNS_DEBUG, entry->ipaddr);\n  LWIP_DEBUGF(DNS_DEBUG, (\"\\n\"));\n\n  /* read the answer resource record's TTL, and maximize it if needed */\n  entry->ttl = ttl;\n  if (entry->ttl > DNS_MAX_TTL) {\n    entry->ttl = DNS_MAX_TTL;\n  }\n  dns_call_found(idx, &entry->ipaddr);\n\n  if (entry->ttl == 0) {\n    /* RFC 883, page 29: \"Zero values are\n       interpreted to mean that the RR can only be used for the\n       transaction in progress, and should not be cached.\"\n       -> flush this entry now */\n    /* entry reused during callback? */\n    if (entry->state == DNS_STATE_DONE) {\n      entry->state = DNS_STATE_UNUSED;\n    }\n  }\n}"
+    }
+  ],
+  "history": [
+    {
+      "stage": "LOCALIZATION",
+      "input": {
+        "rfc_section": "When transmitting packets, the checksum MUST be computed and inserted into this field.",
+        "entries": [
+          {
+            "name": "src/core/dns.c",
+            "path": "src/core/dns.c",
+            "type": "file",
+            "summary": "该文件实现了一个完整的DNS客户端模块，负责域名解析的初始化、配置、查询与响应处理。文件通过初始化函数设置默认服务器并绑定UDP端口，提供对多个DNS服务器的动态管理（设置/获取）。解析过程采用本地优先策略：支持静态或动态本地主机列表的查找、添加与删除；若本地未命中，则构建查询报文并通过UDP向远程服务器发送请求。文件内部维护一个DNS查询状态机，由定时器函数周期性驱动，处理查询重传、服务器切换与超时。响应接收后，经过验证与解析，会更新缓存并调用注册的用户回调。整体设计通过清晰的状态管理、本地/远程解析协同以及资源（PCB端口、内存）的动态分配，实现了高效的域名解析服务。"
+          },
+          {
+            "name": "src/core/ipv4",
+            "path": "src/core/ipv4",
+            "type": "directory",
+            "summary": "src/core/ipv4目录负责实现IPv4协议栈的核心功能，重点处理组播通信的管理。关键子项igmp.c文件实现了IGMP协议，用于IPv4组播成员资格管理，包括初始化协议状态、控制组播组的动态加入与离开、维护状态以及协调消息收发。通过与IP层、网络接口和系统定时器模块的协作，该目录支持组播报告的延迟发送、超时处理和成员查询流程，确保组播通信的高效运行。"
+          }
+        ]
+      },
+      "output": {
+        "selected": [
+          "src/core/dns.c"
+        ]
+      }
+    },
+    {
+      "stage": "LOCALIZATION",
+      "input": {
+        "rfc_section": "When transmitting packets, the checksum MUST be computed and inserted into this field.",
+        "entries": [
+          {
+            "name": "dns_init",
+            "path": "",
+            "type": "function",
+            "summary": "dns_init 函数初始化 DNS 客户端，根据编译配置（如 DNS_SERVER_ADDRESS）设置默认 DNS 服务器并创建 UDP 连接绑定到任意 IP 和端口，设置接收回调 dns_recv；如果定义了 DNS_LOCAL_HOSTLIST，则初始化本地主机列表。"
+          },
+          {
+            "name": "dns_setserver",
+            "path": "",
+            "type": "function",
+            "summary": "此函数根据索引numdns和地址指针dnsserver更新全局DNS服务器数组dns_servers；当索引有效时，若地址非空则设置指定地址，否则设置为默认IP_ADDR_ANY。"
+          },
+          {
+            "name": "dns_getserver",
+            "path": "",
+            "type": "function",
+            "summary": "该函数根据输入索引 numdns 返回对应 DNS 服务器的地址指针，若索引越界则返回 IP_ADDR_ANY。"
+          },
+          {
+            "name": "dns_tmr",
+            "path": "",
+            "type": "function",
+            "summary": "函数dns_tmr作为DNS定时器处理函数，调用dns_check_entries()以检查并更新DNS查询条目的状态，无输入输出。"
+          },
+          {
+            "name": "dns_init_local",
+            "path": "",
+            "type": "function",
+            "summary": "该函数在动态配置条件下，将静态初始化的DNS本地主机列表（DNS_LOCAL_HOSTLIST_INIT）复制到动态内存中，并构建成一个链表（local_hostlist_dynamic）以供查询。"
+          },
+          {
+            "name": "dns_local_iterate",
+            "path": "",
+            "type": "function",
+            "summary": "该函数遍历本地DNS主机列表（动态链表或静态数组），对每个条目调用指定的回调函数并传入主机名、地址和用户参数，最后返回处理的条目总数。"
+          },
+          {
+            "name": "dns_local_lookup",
+            "path": "",
+            "type": "function",
+            "summary": "dns_local_lookup函数检查hostname和addr参数的有效性，处理hostname字符串的结尾点并验证长度，然后调用dns_lookup_local执行本地DNS查找。"
+          },
+          {
+            "name": "dns_lookup_local",
+            "path": "",
+            "type": "function",
+            "summary": "该函数在本地动态或静态主机列表中查找指定主机名，若匹配地址类型则复制对应IP地址到输出参数（若提供）并返回ERR_OK，否则返回ERR_ARG。"
+          },
+          {
+            "name": "dns_local_removehost",
+            "path": "",
+            "type": "function",
+            "summary": "该函数从本地DNS缓存链表中删除与指定主机名和/或IP地址匹配的动态条目，并返回被删除条目的数量。"
+          },
+          {
+            "name": "dns_local_addhost",
+            "path": "",
+            "type": "function",
+            "summary": "dns_local_addhost函数将主机名和IP地址添加到本地DNS动态主机列表中，验证输入后分配内存并更新全局链表，成功返回ERR_OK，内存不足返回ERR_MEM。"
+          },
+          {
+            "name": "dns_lookup",
+            "path": "",
+            "type": "function",
+            "summary": "该函数在本地DNS缓存表中查找指定域名对应的IP地址：若找到匹配项（状态为DNS_STATE_DONE且地址类型符合），则将IP地址复制到输出参数并返回ERR_OK；否则返回ERR_ARG。查找前会优先尝试本地主机列表和外部自定义解析。"
+          },
+          {
+            "name": "dns_compare_name",
+            "path": "",
+            "type": "function",
+            "summary": "该函数逐字节比较DNS查询字符串与报文缓冲区中的域名，支持RFC 1035压缩标签检测和大小写不敏感匹配，成功时返回域名结束后的偏移量，任何错误（如压缩标签、不匹配或溢出）均返回0xFFFF。"
+          },
+          {
+            "name": "dns_skip_name",
+            "path": "",
+            "type": "function",
+            "summary": "此函数在给定的 pbuf 中从 query_idx 开始跳过 DNS 名称字段，根据 RFC 1035 处理压缩名称。成功时返回名称结束后的偏移量，失败时返回错误码 0xFFFF。"
+          },
+          {
+            "name": "dns_send",
+            "path": "",
+            "type": "function",
+            "summary": "dns_send 函数根据索引 idx 从 DNS 表中获取条目，构建 DNS 查询包（包括头部和主机名格式化）并通过 UDP 发送到目标服务器，返回发送状态错误码；如果服务器无效则调用回调并更新条目状态，过程中会动态分配和释放内存。"
+          },
+          {
+            "name": "dns_alloc_random_port",
+            "path": "",
+            "type": "function",
+            "summary": "函数尝试创建一个 UDP pcb 并循环绑定到随机且允许的 DNS 端口；成功时设置接收回调并返回 pcb，失败时释放资源并返回 NULL。"
+          },
+          {
+            "name": "dns_alloc_pcb",
+            "path": "",
+            "type": "function",
+            "summary": "该函数为DNS查询分配一个可用的UDP PCB索引，优先尝试创建新端口，失败则轮询复用已有端口，并返回索引或表示失败的 DNS_MAX_SOURCE_PORTS。"
+          },
+          {
+            "name": "dns_call_found",
+            "path": "",
+            "type": "function",
+            "summary": "该函数在DNS解析成功后调用注册的回调函数，传递解析到的IP地址或NULL；随后根据安全配置选项清理请求状态和可能关闭对应的UDP端口。"
+          },
+          {
+            "name": "dns_create_txid",
+            "path": "",
+            "type": "function",
+            "summary": "该函数生成唯一的 DNS 事务 ID：通过随机数生成一个 16 位 ID，若检测到与当前正在查询的 ID 冲突则重新生成，确保在 DNS 表中唯一后返回该 ID。"
+          },
+          {
+            "name": "dns_backupserver_available",
+            "path": "",
+            "type": "function",
+            "summary": "该函数检查DNS表条目中是否存在可用的备份服务器。若条目有效且下一个服务器索引未越界、对应服务器地址非空，则返回1，否则返回0。"
+          },
+          {
+            "name": "dns_check_entry",
+            "path": "",
+            "type": "function",
+            "summary": "该函数根据DNS表项的状态执行状态机操作：对新建条目发送查询，处理询问条目的重传与超时（可能切换服务器或触发超时回调），并在完成时根据TTL清理缓存。"
+          },
+          {
+            "name": "dns_check_entries",
+            "path": "",
+            "type": "function",
+            "summary": "该函数通过循环遍历DNS表中的所有条目，逐个调用dns_check_entry函数以进行检查。"
+          },
+          {
+            "name": "dns_correct_response",
+            "path": "",
+            "type": "function",
+            "summary": "该函数处理DNS成功响应，将对应缓存条目标记为完成状态并设置TTL值，随后调用回调函数传递解析到的IP地址。若TTL为0则根据RFC规范立即将条目置为未使用状态以避免缓存。"
+          },
+          {
+            "name": "dns_recv",
+            "path": "",
+            "type": "function",
+            "summary": "该函数处理接收到的DNS响应报文，验证其与本地查询的匹配性（包括事务ID、问题部分和响应标志），解析回答部分获取IPv4或IPv6地址并更新DNS表项，或根据错误情况触发重试或调用错误回调函数。"
+          },
+          {
+            "name": "lwip_strnicmp",
+            "path": "",
+            "type": "function",
+            "summary": "此代码片段在DNS表中检测到与给定名称匹配的条目时，若地址类型一致则分配一个空闲请求槽位，设置回调参数并返回进行中状态，以避免处理重复的DNS请求。"
+          },
+          {
+            "name": "<unknown>",
+            "path": "",
+            "type": "function",
+            "summary": "该代码片段检查hostname指针是否为空或指向空字符串，若条件成立则立即返回ERR_ARG错误码。"
+          }
+        ]
+      },
+      "output": {
+        "selected": [
+          "dns_send",
+          "dns_recv",
+          "dns_correct_response"
+        ]
+      }
+    },
+    {
+      "stage": "DETECTION",
+      "input": {
+        "rfc_section": "When transmitting packets, the checksum MUST be computed and inserted into this field.",
+        "code": "[FUNCTION] src/core/dns.c::dns_send\ndns_send(u8_t idx)\n{\n  err_t err;\n  struct dns_hdr hdr;\n  struct dns_query qry;\n  struct pbuf *p;\n  u16_t query_idx, copy_len;\n  const char *hostname, *hostname_part;\n  u8_t n;\n  u8_t pcb_idx;\n  struct dns_table_entry *entry = &dns_table[idx];\n\n  LWIP_DEBUGF(DNS_DEBUG, (\"dns_send: dns_servers[%\"U16_F\"] \\\"%s\\\": request\\n\",\n                          (u16_t)(entry->server_idx), entry->name));\n  LWIP_ASSERT(\"dns server out of array\", entry->server_idx < DNS_MAX_SERVERS);\n  if (ip_addr_isany_val(dns_servers[entry->server_idx])\n#if LWIP_DNS_SUPPORT_MDNS_QUERIES\n      && !entry->is_mdns\n#endif\n     ) {\n    /* DNS server not valid anymore, e.g. PPP netif has been shut down */\n    /* call specified callback function if provided */\n    dns_call_found(idx, NULL);\n    /* flush this entry */\n    entry->state = DNS_STATE_UNUSED;\n    return ERR_OK;\n  }\n\n  /* if here, we have either a new query or a retry on a previous query to process */\n  p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)(SIZEOF_DNS_HDR + strlen(entry->name) + 2 +\n                                         SIZEOF_DNS_QUERY), PBUF_RAM);\n  if (p != NULL) {\n    const ip_addr_t *dst;\n    u16_t dst_port;\n    /* fill dns header */\n    memset(&hdr, 0, SIZEOF_DNS_HDR);\n    hdr.id = lwip_htons(entry->txid);\n    hdr.flags1 = DNS_FLAG1_RD;\n    hdr.numquestions = PP_HTONS(1);\n    pbuf_take(p, &hdr, SIZEOF_DNS_HDR);\n    hostname = entry->name;\n    --hostname;\n\n    /* convert hostname into suitable query format. */\n    query_idx = SIZEOF_DNS_HDR;\n    do {\n      ++hostname;\n      hostname_part = hostname;\n      for (n = 0; *hostname != '.' && *hostname != 0; ++hostname) {\n        ++n;\n      }\n      copy_len = (u16_t)(hostname - hostname_part);\n      if (query_idx + n + 1 > 0xFFFF) {\n        /* u16_t overflow */\n        goto overflow_return;\n      }\n      pbuf_put_at(p, query_idx, n);\n      pbuf_take_at(p, hostname_part, copy_len, (u16_t)(query_idx + 1));\n      query_idx = (u16_t)(query_idx + n + 1);\n    } while (*hostname != 0);\n    pbuf_put_at(p, query_idx, 0);\n    query_idx++;\n\n    /* fill dns query */\n    if (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype)) {\n      qry.type = PP_HTONS(DNS_RRTYPE_AAAA);\n    } else {\n      qry.type = PP_HTONS(DNS_RRTYPE_A);\n    }\n    qry.cls = PP_HTONS(DNS_RRCLASS_IN);\n    pbuf_take_at(p, &qry, SIZEOF_DNS_QUERY, query_idx);\n\n#if ((LWIP_DNS_SECURE & LWIP_DNS_SECURE_RAND_SRC_PORT) != 0)\n    pcb_idx = entry->pcb_idx;\n#else\n    pcb_idx = 0;\n#endif\n    /* send dns packet */\n    LWIP_DEBUGF(DNS_DEBUG, (\"sending DNS request ID %d for name \\\"%s\\\" to server %d\\r\\n\",\n                            entry->txid, entry->name, entry->server_idx));\n#if LWIP_DNS_SUPPORT_MDNS_QUERIES\n    if (entry->is_mdns) {\n      dst_port = DNS_MQUERY_PORT;\n#if LWIP_IPV6\n      if (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype)) {\n        dst = &dns_mquery_v6group;\n      }\n#endif\n#if LWIP_IPV4 && LWIP_IPV6\n      else\n#endif\n#if LWIP_IPV4\n      {\n        dst = &dns_mquery_v4group;\n      }\n#endif\n    } else\n#endif /* LWIP_DNS_SUPPORT_MDNS_QUERIES */\n    {\n      dst_port = DNS_SERVER_PORT;\n      dst = &dns_servers[entry->server_idx];\n    }\n    err = udp_sendto(dns_pcbs[pcb_idx], p, dst, dst_port);\n\n    /* free pbuf */\n    pbuf_free(p);\n  } else {\n    err = ERR_MEM;\n  }\n\n  return err;\noverflow_return:\n  pbuf_free(p);\n  return ERR_VAL;\n}\n\n[FUNCTION] src/core/dns.c::dns_recv\ndns_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port)\n{\n  u8_t i;\n  u16_t txid;\n  u16_t res_idx;\n  struct dns_hdr hdr;\n  struct dns_answer ans;\n  struct dns_query qry;\n  u16_t nquestions, nanswers;\n\n  LWIP_UNUSED_ARG(arg);\n  LWIP_UNUSED_ARG(pcb);\n  LWIP_UNUSED_ARG(port);\n\n  /* is the dns message big enough ? */\n  if (p->tot_len < (SIZEOF_DNS_HDR + SIZEOF_DNS_QUERY)) {\n    LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: pbuf too small\\n\"));\n    /* free pbuf and return */\n    goto ignore_packet;\n  }\n\n  /* copy dns payload inside static buffer for processing */\n  if (pbuf_copy_partial(p, &hdr, SIZEOF_DNS_HDR, 0) == SIZEOF_DNS_HDR) {\n    /* Match the ID in the DNS header with the name table. */\n    txid = lwip_htons(hdr.id);\n    for (i = 0; i < DNS_TABLE_SIZE; i++) {\n      struct dns_table_entry *entry = &dns_table[i];\n      if ((entry->state == DNS_STATE_ASKING) &&\n          (entry->txid == txid)) {\n\n        /* We only care about the question(s) and the answers. The authrr\n           and the extrarr are simply discarded. */\n        nquestions = lwip_htons(hdr.numquestions);\n        nanswers   = lwip_htons(hdr.numanswers);\n\n        /* Check for correct response. */\n        if ((hdr.flags1 & DNS_FLAG1_RESPONSE) == 0) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": not a response\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n        if (nquestions != 1) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response not match to query\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n\n#if LWIP_DNS_SUPPORT_MDNS_QUERIES\n        if (!entry->is_mdns)\n#endif /* LWIP_DNS_SUPPORT_MDNS_QUERIES */\n        {\n          /* Check whether response comes from the same network address to which the\n             question was sent. (RFC 5452) */\n          if (!ip_addr_eq(addr, &dns_servers[entry->server_idx])) {\n            goto ignore_packet; /* ignore this packet */\n          }\n        }\n\n        /* Check if the name in the \"question\" part match with the name in the entry and\n           skip it if equal. */\n        res_idx = dns_compare_name(entry->name, p, SIZEOF_DNS_HDR);\n        if (res_idx == 0xFFFF) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response not match to query\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n\n        /* check if \"question\" part matches the request */\n        if (pbuf_copy_partial(p, &qry, SIZEOF_DNS_QUERY, res_idx) != SIZEOF_DNS_QUERY) {\n          goto ignore_packet; /* ignore this packet */\n        }\n        if ((qry.cls != PP_HTONS(DNS_RRCLASS_IN)) ||\n            (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype) && (qry.type != PP_HTONS(DNS_RRTYPE_AAAA))) ||\n            (!LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype) && (qry.type != PP_HTONS(DNS_RRTYPE_A)))) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response not match to query\\n\", entry->name));\n          goto ignore_packet; /* ignore this packet */\n        }\n        /* skip the rest of the \"question\" part */\n        if (res_idx + SIZEOF_DNS_QUERY > 0xFFFF) {\n          goto ignore_packet;\n        }\n        res_idx = (u16_t)(res_idx + SIZEOF_DNS_QUERY);\n\n        /* Check for error. If so, call callback to inform. */\n        if (hdr.flags2 & DNS_FLAG2_ERR_MASK) {\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": error in flags\\n\", entry->name));\n\n          /* if there is another backup DNS server to try\n           * then don't stop the DNS request\n           */\n          if (dns_backupserver_available(entry)) {\n            /* avoid retrying the same server */\n            entry->retries = DNS_MAX_RETRIES-1;\n            entry->tmr     = 1;\n\n            /* contact next available server for this entry */\n            dns_check_entry(i);\n\n            goto ignore_packet;\n          }\n        } else {\n          while ((nanswers > 0) && (res_idx < p->tot_len)) {\n            /* skip answer resource record's host name */\n            res_idx = dns_skip_name(p, res_idx);\n            if (res_idx == 0xFFFF) {\n              goto ignore_packet; /* ignore this packet */\n            }\n\n            /* Check for IP address type and Internet class. Others are discarded. */\n            if (pbuf_copy_partial(p, &ans, SIZEOF_DNS_ANSWER, res_idx) != SIZEOF_DNS_ANSWER) {\n              goto ignore_packet; /* ignore this packet */\n            }\n            if (res_idx + SIZEOF_DNS_ANSWER > 0xFFFF) {\n              goto ignore_packet;\n            }\n            res_idx = (u16_t)(res_idx + SIZEOF_DNS_ANSWER);\n\n            if (ans.cls == PP_HTONS(DNS_RRCLASS_IN)) {\n#if LWIP_IPV4\n              if ((ans.type == PP_HTONS(DNS_RRTYPE_A)) && (ans.len == PP_HTONS(sizeof(ip4_addr_t)))) {\n#if LWIP_IPV4 && LWIP_IPV6\n                if (!LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype))\n#endif /* LWIP_IPV4 && LWIP_IPV6 */\n                {\n                  ip4_addr_t ip4addr;\n                  /* read the IP address after answer resource record's header */\n                  if (pbuf_copy_partial(p, &ip4addr, sizeof(ip4_addr_t), res_idx) != sizeof(ip4_addr_t)) {\n                    goto ignore_packet; /* ignore this packet */\n                  }\n                  ip_addr_copy_from_ip4(dns_table[i].ipaddr, ip4addr);\n                  pbuf_free(p);\n                  /* handle correct response */\n                  dns_correct_response(i, lwip_ntohl(ans.ttl));\n                  return;\n                }\n              }\n#endif /* LWIP_IPV4 */\n#if LWIP_IPV6\n              if ((ans.type == PP_HTONS(DNS_RRTYPE_AAAA)) && (ans.len == PP_HTONS(sizeof(ip6_addr_p_t)))) {\n#if LWIP_IPV4 && LWIP_IPV6\n                if (LWIP_DNS_ADDRTYPE_IS_IPV6(entry->reqaddrtype))\n#endif /* LWIP_IPV4 && LWIP_IPV6 */\n                {\n                  ip6_addr_p_t ip6addr;\n                  /* read the IP address after answer resource record's header */\n                  if (pbuf_copy_partial(p, &ip6addr, sizeof(ip6_addr_p_t), res_idx) != sizeof(ip6_addr_p_t)) {\n                    goto ignore_packet; /* ignore this packet */\n                  }\n                  /* @todo: scope ip6addr? Might be required for link-local addresses at least? */\n                  ip_addr_copy_from_ip6_packed(dns_table[i].ipaddr, ip6addr);\n                  pbuf_free(p);\n                  /* handle correct response */\n                  dns_correct_response(i, lwip_ntohl(ans.ttl));\n                  return;\n                }\n              }\n#endif /* LWIP_IPV6 */\n            }\n            /* skip this answer */\n            if ((int)(res_idx + lwip_htons(ans.len)) > 0xFFFF) {\n              goto ignore_packet; /* ignore this packet */\n            }\n            res_idx = (u16_t)(res_idx + lwip_htons(ans.len));\n            --nanswers;\n          }\n#if LWIP_IPV4 && LWIP_IPV6\n          if ((entry->reqaddrtype == LWIP_DNS_ADDRTYPE_IPV4_IPV6) ||\n              (entry->reqaddrtype == LWIP_DNS_ADDRTYPE_IPV6_IPV4)) {\n            if (entry->reqaddrtype == LWIP_DNS_ADDRTYPE_IPV4_IPV6) {\n              /* IPv4 failed, try IPv6 */\n              dns_table[i].reqaddrtype = LWIP_DNS_ADDRTYPE_IPV6;\n            } else {\n              /* IPv6 failed, try IPv4 */\n              dns_table[i].reqaddrtype = LWIP_DNS_ADDRTYPE_IPV4;\n            }\n            pbuf_free(p);\n            dns_table[i].state = DNS_STATE_NEW;\n            dns_check_entry(i);\n            return;\n          }\n#endif /* LWIP_IPV4 && LWIP_IPV6 */\n          LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": error in response\\n\", entry->name));\n        }\n        /* call callback to indicate error, clean up memory and return */\n        pbuf_free(p);\n        dns_call_found(i, NULL);\n        dns_table[i].state = DNS_STATE_UNUSED;\n        return;\n      }\n    }\n  }\n\nignore_packet:\n  /* deallocate memory and return */\n  pbuf_free(p);\n  return;\n}\n\n[FUNCTION] src/core/dns.c::dns_correct_response\ndns_correct_response(u8_t idx, u32_t ttl)\n{\n  struct dns_table_entry *entry = &dns_table[idx];\n\n  entry->state = DNS_STATE_DONE;\n\n  LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response = \", entry->name));\n  ip_addr_debug_print_val(DNS_DEBUG, entry->ipaddr);\n  LWIP_DEBUGF(DNS_DEBUG, (\"\\n\"));\n\n  /* read the answer resource record's TTL, and maximize it if needed */\n  entry->ttl = ttl;\n  if (entry->ttl > DNS_MAX_TTL) {\n    entry->ttl = DNS_MAX_TTL;\n  }\n  dns_call_found(idx, &entry->ipaddr);\n\n  if (entry->ttl == 0) {\n    /* RFC 883, page 29: \"Zero values are\n       interpreted to mean that the RR can only be used for the\n       transaction in progress, and should not be cached.\"\n       -> flush this entry now */\n    /* entry reused during callback? */\n    if (entry->state == DNS_STATE_DONE) {\n      entry->state = DNS_STATE_UNUSED;\n    }\n  }\n}"
+      },
+      "output": {
+        "label": "UNKNOWN",
+        "reason": "代码中未显示校验和计算和插入的具体实现，需要查看底层网络传输函数（如udp_sendto）或协议栈的校验和处理逻辑"
+      }
+    },
+    {
+      "stage": "DETECTION",
+      "input": {
+        "rfc_section": "When transmitting packets, the checksum MUST be computed and inserted into this field.",
+        "code": "[FUNCTION] src/core/dns.c::dns_send\n[FUNCTION] src/core/dns.c::dns_recv\n[FUNCTION] src/core/dns.c::dns_correct_response"
+      },
+      "output": {
+        "label": "UNKNOWN",
+        "reason": "代码中未显示校验和计算和插入的具体实现，需要查看底层网络栈（如udp_sendto）或协议头构建的更多上下文"
+      }
+    }
+  ],
+  "final_result": null
+}
