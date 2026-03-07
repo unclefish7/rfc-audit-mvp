@@ -393,6 +393,15 @@
         "label": "NO",
         "reason": "代码中未计算或插入校验和。dns_send函数构建DNS报文时，仅填充了头部、查询字段，并通过udp_sendto发送，未涉及校验和计算与插入。"
       }
+    },
+    {
+      "stage": "VALIDATION",
+      "input": {},
+      "output": {
+        "bug": "代码中未计算或插入校验和。dns_send函数构建DNS报文时，仅填充了头部、查询字段，并通过udp_sendto发送，未涉及校验和计算与插入。",
+        "label": "CONFIRMED",
+        "reason": "dns_send函数构建DNS报文时，仅填充了头部和查询字段，并通过udp_sendto发送，但未计算或插入校验和，违反了文档中'When transmitting packets, the checksum MUST be computed and inserted into this field'的规范要求。"
+      }
     }
   ],
   "final_result": null

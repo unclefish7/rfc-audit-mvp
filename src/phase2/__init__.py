@@ -10,16 +10,19 @@ from .config import (
     Phase2Config,
     RetrievalConfig,
     RetrieveConfig,
+        ValidateConfig,
     load_detection_config,
     load_localization_config,
     load_phase2_config,
     load_retrieval_config,
     load_retrieve_config,
+    load_validate_config,
 )
 from .detect import Detector
 from .localize import Localizer
 from .retrieval_index import RetrievalIndex
 from .retrieve import Retriever
+from .validate import Validator
 from .schema import AuditRecord, ContextItem, FinalResult, HistoryStep, Property
 from .storage import (
     append_context_item,
@@ -52,6 +55,8 @@ __all__ = [
     "load_retrieval_config",
     "RetrieveConfig",
     "load_retrieve_config",
+        "ValidateConfig",
+        "load_validate_config",
     # Storage - 基础功能
     "save_record",
     "load_record",
@@ -71,4 +76,6 @@ __all__ = [
     # Retrieval
     "RetrievalIndex",
     "Retriever",
+    # Validation
+    "Validator",
 ]

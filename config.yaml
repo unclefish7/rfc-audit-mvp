@@ -51,4 +51,10 @@ phase2_retrieval:
 phase2_retrieve:
   max_history_chars: 65536
   max_queries: 3
+
+  phase2_validate:
+    max_code_chars: 65536
+    max_history_chars: 65536
+    prompt_language: zh
+    bug_source: auto
   prompt_language: zh

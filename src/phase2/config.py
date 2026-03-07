@@ -58,6 +58,16 @@ class RetrieveConfig:
     prompt_language: str
 
 
+@dataclass
+class ValidateConfig:
+    """Validate 配置。"""
+
+    max_code_chars: int
+    max_history_chars: int
+    prompt_language: str
+    bug_source: str
+
+
 def load_phase2_config(config_path: str = "config.yaml") -> Phase2Config:
     """从 config.yaml 读取 phase2 配置。
 
@@ -343,4 +353,66 @@ def load_retrieve_config(config_path: str = "config.yaml") -> RetrieveConfig:
         max_history_chars=int(max_history_chars),
         max_queries=int(max_queries),
         prompt_language=str(prompt_language),
+    )
+
+
+def load_validate_config(config_path: str = "config.yaml") -> ValidateConfig:
+    """从 config.yaml 读取 phase2_validate 配置。
+
+    如果找不到 config.yaml 或没有 phase2_validate 配置，则使用默认值：
+    - max_code_chars = 20000
+    - max_history_chars = 12000
+    - prompt_language = "zh"
+    - bug_source = "auto"
+
+    Args:
+        config_path: 配置文件路径，默认为 "config.yaml"
+
+    Returns:
+        ValidateConfig 实例
+    """
+    default_max_code_chars = 20000
+    default_max_history_chars = 12000
+    default_prompt_language = "zh"
+    default_bug_source = "auto"
+
+    config_file = Path(config_path)
+    if not config_file.exists():
+        return ValidateConfig(
+            max_code_chars=default_max_code_chars,
+            max_history_chars=default_max_history_chars,
+            prompt_language=default_prompt_language,
+            bug_source=default_bug_source,
+        )
+
+    try:
+        with open(config_file, "r", encoding="utf-8") as f:
+            config_data: dict[str, Any] = yaml.safe_load(f) or {}
+    except Exception:
+        return ValidateConfig(
+            max_code_chars=default_max_code_chars,
+            max_history_chars=default_max_history_chars,
+            prompt_language=default_prompt_language,
+            bug_source=default_bug_source,
+        )
+
+    validate_data = config_data.get("phase2_validate", {})
+    if not isinstance(validate_data, dict):
+        validate_data = {}
+
+    max_code_chars = validate_data.get("max_code_chars", default_max_code_chars)
+    max_history_chars = validate_data.get("max_history_chars", default_max_history_chars)
+    prompt_language = validate_data.get("prompt_language", default_prompt_language)
+    bug_source = validate_data.get("bug_source", default_bug_source)
+
+    # 归一化语言设置
+    language = str(prompt_language).strip().lower() or "zh"
+    if language not in {"zh", "en"}:
+        language = "zh"
+
+    return ValidateConfig(
+        max_code_chars=max(1, int(max_code_chars)),
+        max_history_chars=max(1, int(max_history_chars)),
+        prompt_language=language,
+        bug_source=str(bug_source).strip().lower(),
     )
