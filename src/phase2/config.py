@@ -41,12 +41,21 @@ class DetectionConfig:
 
 @dataclass
 class RetrievalConfig:
-    """Retrieval 配置。"""
+    """Retrieval 索引配置。"""
 
     source_root: str
     include_headers: bool
     enable_macro_index: bool
     enable_type_index: bool
+
+
+@dataclass
+class RetrieveConfig:
+    """Retrieve 配置。"""
+
+    max_history_chars: int
+    max_queries: int
+    prompt_language: str
 
 
 def load_phase2_config(config_path: str = "config.yaml") -> Phase2Config:
@@ -283,4 +292,55 @@ def load_retrieval_config(config_path: str = "config.yaml") -> RetrievalConfig:
         include_headers=bool(include_headers),
         enable_macro_index=bool(enable_macro_index),
         enable_type_index=bool(enable_type_index),
+    )
+
+
+def load_retrieve_config(config_path: str = "config.yaml") -> RetrieveConfig:
+    """从 config.yaml 读取 phase2_retrieve 配置。
+
+    如果找不到 config.yaml 或没有 phase2_retrieve 配置，则使用默认值：
+    - max_history_chars = 65536
+    - max_queries = 3
+    - prompt_language = "zh"
+
+    Args:
+        config_path: 配置文件路径，默认为 "config.yaml"
+
+    Returns:
+        RetrieveConfig 实例
+    """
+    default_max_history_chars = 65536
+    default_max_queries = 3
+    default_prompt_language = "zh"
+
+    config_file = Path(config_path)
+    if not config_file.exists():
+        return RetrieveConfig(
+            max_history_chars=default_max_history_chars,
+            max_queries=default_max_queries,
+            prompt_language=default_prompt_language,
+        )
+
+    try:
+        with open(config_file, "r", encoding="utf-8") as f:
+            config_data: dict[str, Any] = yaml.safe_load(f) or {}
+    except Exception:
+        return RetrieveConfig(
+            max_history_chars=default_max_history_chars,
+            max_queries=default_max_queries,
+            prompt_language=default_prompt_language,
+        )
+
+    retrieve_data = config_data.get("phase2_retrieve", {})
+    if not isinstance(retrieve_data, dict):
+        retrieve_data = {}
+
+    max_history_chars = retrieve_data.get("max_history_chars", default_max_history_chars)
+    max_queries = retrieve_data.get("max_queries", default_max_queries)
+    prompt_language = retrieve_data.get("prompt_language", default_prompt_language)
+
+    return RetrieveConfig(
+        max_history_chars=int(max_history_chars),
+        max_queries=int(max_queries),
+        prompt_language=str(prompt_language),
     )

@@ -25,6 +25,72 @@
       "path": "src/core/dns.c",
       "name": "dns_correct_response",
       "content": "dns_correct_response(u8_t idx, u32_t ttl)\n{\n  struct dns_table_entry *entry = &dns_table[idx];\n\n  entry->state = DNS_STATE_DONE;\n\n  LWIP_DEBUGF(DNS_DEBUG, (\"dns_recv: \\\"%s\\\": response = \", entry->name));\n  ip_addr_debug_print_val(DNS_DEBUG, entry->ipaddr);\n  LWIP_DEBUGF(DNS_DEBUG, (\"\\n\"));\n\n  /* read the answer resource record's TTL, and maximize it if needed */\n  entry->ttl = ttl;\n  if (entry->ttl > DNS_MAX_TTL) {\n    entry->ttl = DNS_MAX_TTL;\n  }\n  dns_call_found(idx, &entry->ipaddr);\n\n  if (entry->ttl == 0) {\n    /* RFC 883, page 29: \"Zero values are\n       interpreted to mean that the RR can only be used for the\n       transaction in progress, and should not be cached.\"\n       -> flush this entry now */\n    /* entry reused during callback? */\n    if (entry->state == DNS_STATE_DONE) {\n      entry->state = DNS_STATE_UNUSED;\n    }\n  }\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/pbuf.c",
+      "name": "pbuf_take",
+      "content": "err_t\npbuf_take(struct pbuf *buf, const void *dataptr, u16_t len)\n{\n  struct pbuf *p;\n  size_t buf_copy_len;\n  size_t total_copy_len = len;\n  size_t copied_total = 0;\n\n  LWIP_ERROR(\"pbuf_take: invalid buf\", (buf != NULL), return ERR_ARG;);\n  LWIP_ERROR(\"pbuf_take: invalid dataptr\", (dataptr != NULL), return ERR_ARG;);\n  LWIP_ERROR(\"pbuf_take: buf not large enough\", (buf->tot_len >= len), return ERR_MEM;);\n\n  if ((buf == NULL) || (dataptr == NULL) || (buf->tot_len < len)) {\n    return ERR_ARG;\n  }\n\n  /* Note some systems use byte copy if dataptr or one of the pbuf payload pointers are unaligned. */\n  for (p = buf; total_copy_len != 0; p = p->next) {\n    LWIP_ASSERT(\"pbuf_take: invalid pbuf\", p != NULL);\n    buf_copy_len = total_copy_len;\n    if (buf_copy_len > p->len) {\n      /* this pbuf cannot hold all remaining data */\n      buf_copy_len = p->len;\n    }\n    /* copy the necessary parts of the buffer */\n    MEMCPY(p->payload, &((const char *)dataptr)[copied_total], buf_copy_len);\n    total_copy_len -= buf_copy_len;\n    copied_total += buf_copy_len;\n  }\n  LWIP_ASSERT(\"did not copy all data\", total_copy_len == 0 && copied_total == len);\n  return ERR_OK;\n}"
+    },
+    {
+      "kind": "function",
+      "path": "contrib/Coverity/coverity.c",
+      "name": "pbuf_take",
+      "content": "err_t pbuf_take(struct pbuf *buf, const void *dataptr, u16_t len)\n{\n  __coverity_tainted_string_argument__(buf);\n  __coverity_tainted_data_argument__(buf);\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/pbuf.c",
+      "name": "pbuf_put_at",
+      "content": "void\npbuf_put_at(struct pbuf *p, u16_t offset, u8_t data)\n{\n  u16_t q_idx;\n  struct pbuf *q = pbuf_skip(p, offset, &q_idx);\n\n  /* write requested data if pbuf is OK */\n  if ((q != NULL) && (q->len > q_idx)) {\n    ((u8_t *)q->payload)[q_idx] = data;\n  }\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/dns.c",
+      "name": "dns_call_found",
+      "content": "static void\ndns_call_found(u8_t idx, ip_addr_t *addr)\n{\n#if ((LWIP_DNS_SECURE & (LWIP_DNS_SECURE_NO_MULTIPLE_OUTSTANDING | LWIP_DNS_SECURE_RAND_SRC_PORT)) != 0)\n  u8_t i;\n#endif\n\n#if LWIP_IPV4 && LWIP_IPV6\n  if (addr != NULL) {\n    /* check that address type matches the request and adapt the table entry */\n    if (IP_IS_V6_VAL(*addr)) {\n      LWIP_ASSERT(\"invalid response\", LWIP_DNS_ADDRTYPE_IS_IPV6(dns_table[idx].reqaddrtype));\n      dns_table[idx].reqaddrtype = LWIP_DNS_ADDRTYPE_IPV6;\n    } else {\n      LWIP_ASSERT(\"invalid response\", !LWIP_DNS_ADDRTYPE_IS_IPV6(dns_table[idx].reqaddrtype));\n      dns_table[idx].reqaddrtype = LWIP_DNS_ADDRTYPE_IPV4;\n    }\n  }\n#endif /* LWIP_IPV4 && LWIP_IPV6 */\n\n#if ((LWIP_DNS_SECURE & LWIP_DNS_SECURE_NO_MULTIPLE_OUTSTANDING) != 0)\n  for (i = 0; i < DNS_MAX_REQUESTS; i++) {\n    if (dns_requests[i].found && (dns_requests[i].dns_table_idx == idx)) {\n      (*dns_requests[i].found)(dns_table[idx].name, addr, dns_requests[i].arg);\n      /* flush this entry */\n      dns_requests[i].found = NULL;\n    }\n  }\n#else\n  if (dns_requests[idx].found) {\n    (*dns_requests[idx].found)(dns_table[idx].name, addr, dns_requests[idx].arg);\n  }\n  dns_requests[idx].found = NULL;\n#endif\n#if ((LWIP_DNS_SECURE & LWIP_DNS_SECURE_RAND_SRC_PORT) != 0)\n  /* close the pcb used unless other request are using it */\n  for (i = 0; i < DNS_MAX_REQUESTS; i++) {\n    if (i == idx) {\n      continue; /* only check other requests */\n    }\n    if (dns_table[i].state == DNS_STATE_ASKING) {\n      if (dns_table[i].pcb_idx == dns_table[idx].pcb_idx) {\n        /* another request is still using the same pcb */\n        dns_table[idx].pcb_idx = DNS_MAX_SOURCE_PORTS;\n        break;\n      }\n    }\n  }\n  if (dns_table[idx].pcb_idx < DNS_MAX_SOURCE_PORTS) {\n    /* if we come here, the pcb is not used any more and can be removed */\n    udp_remove(dns_pcbs[dns_table[idx].pcb_idx]);\n    dns_pcbs[dns_table[idx].pcb_idx] = NULL;\n    dns_table[idx].pcb_idx = DNS_MAX_SOURCE_PORTS;\n  }\n#endif\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/pbuf.c",
+      "name": "pbuf_take_at",
+      "content": "err_t\npbuf_take_at(struct pbuf *buf, const void *dataptr, u16_t len, u16_t offset)\n{\n  u16_t target_offset;\n  struct pbuf *q = pbuf_skip(buf, offset, &target_offset);\n\n  /* return requested data if pbuf is OK */\n  if ((q != NULL) && (q->tot_len >= target_offset + len)) {\n    u16_t remaining_len = len;\n    const u8_t *src_ptr = (const u8_t *)dataptr;\n    /* copy the part that goes into the first pbuf */\n    u16_t first_copy_len;\n    LWIP_ASSERT(\"check pbuf_skip result\", target_offset < q->len);\n    first_copy_len = (u16_t)LWIP_MIN(q->len - target_offset, len);\n    MEMCPY(((u8_t *)q->payload) + target_offset, dataptr, first_copy_len);\n    remaining_len = (u16_t)(remaining_len - first_copy_len);\n    src_ptr += first_copy_len;\n    if (remaining_len > 0) {\n      return pbuf_take(q->next, src_ptr, remaining_len);\n    }\n    return ERR_OK;\n  }\n  return ERR_MEM;\n}"
+    },
+    {
+      "kind": "function",
+      "path": "contrib/Coverity/coverity.c",
+      "name": "pbuf_take_at",
+      "content": "err_t pbuf_take_at(struct pbuf *buf, const void *dataptr, u16_t len, u16_t offset)\n{\n  __coverity_tainted_string_argument__(buf);\n  __coverity_tainted_data_argument__(buf);\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/pbuf.c",
+      "name": "pbuf_free",
+      "content": "u8_t\npbuf_free(struct pbuf *p)\n{\n  u8_t alloc_src;\n  struct pbuf *q;\n  u8_t count;\n\n  if (p == NULL) {\n    LWIP_ASSERT(\"p != NULL\", p != NULL);\n    /* if assertions are disabled, proceed with debug output */\n    LWIP_DEBUGF(PBUF_DEBUG | LWIP_DBG_LEVEL_SERIOUS,\n                (\"pbuf_free(p == NULL) was called.\\n\"));\n    return 0;\n  }\n  LWIP_DEBUGF(PBUF_DEBUG | LWIP_DBG_TRACE, (\"pbuf_free(%p)\\n\", (void *)p));\n\n  PERF_START;\n\n  count = 0;\n  /* de-allocate all consecutive pbufs from the head of the chain that\n   * obtain a zero reference count after decrementing*/\n  while (p != NULL) {\n    LWIP_PBUF_REF_T ref;\n    SYS_ARCH_DECL_PROTECT(old_level);\n    /* Since decrementing ref cannot be guaranteed to be a single machine operation\n     * we must protect it. We put the new ref into a local variable to prevent\n     * further protection. */\n    SYS_ARCH_PROTECT(old_level);\n    /* all pbufs in a chain are referenced at least once */\n    LWIP_ASSERT(\"pbuf_free: p->ref > 0\", p->ref > 0);\n    /* decrease reference count (number of pointers to pbuf) */\n    ref = --(p->ref);\n    SYS_ARCH_UNPROTECT(old_level);\n    /* this pbuf is no longer referenced to? */\n    if (ref == 0) {\n      /* remember next pbuf in chain for next iteration */\n      q = p->next;\n      LWIP_DEBUGF( PBUF_DEBUG | LWIP_DBG_TRACE, (\"pbuf_free: deallocating %p\\n\", (void *)p));\n      alloc_src = pbuf_get_allocsrc(p);\n#if LWIP_SUPPORT_CUSTOM_PBUF\n      /* is this a custom pbuf? */\n      if ((p->flags & PBUF_FLAG_IS_CUSTOM) != 0) {\n        struct pbuf_custom *pc = (struct pbuf_custom *)p;\n        LWIP_ASSERT(\"pc->custom_free_function != NULL\", pc->custom_free_function != NULL);\n        pc->custom_free_function(p);\n      } else\n#endif /* LWIP_SUPPORT_CUSTOM_PBUF */\n      {\n        /* is this a pbuf from the pool? */\n        if (alloc_src == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL) {\n          memp_free(MEMP_PBUF_POOL, p);\n          /* is this a ROM or RAM referencing pbuf? */\n        } else if (alloc_src == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF) {\n          memp_free(MEMP_PBUF, p);\n          /* type == PBUF_RAM */\n        } else if (alloc_src == PBUF_TYPE_ALLOC_SRC_MASK_STD_HEAP) {\n          mem_free(p);\n        } else {\n          /* @todo: support freeing other types */\n          LWIP_ASSERT(\"invalid pbuf type\", 0);\n        }\n      }\n      count++;\n      /* proceed to next pbuf */\n      p = q;\n      /* p->ref > 0, this pbuf is still referenced to */\n      /* (and so the remaining pbufs in chain as well) */\n    } else {\n      LWIP_DEBUGF( PBUF_DEBUG | LWIP_DBG_TRACE, (\"pbuf_free: %p has ref %\"U16_F\", ending here.\\n\", (void *)p, (u16_t)ref));\n      /* stop walking through the chain */\n      p = NULL;\n    }\n  }\n  PERF_STOP(\"pbuf_free\");\n  /* return number of de-allocated pbufs */\n  return count;\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/def.c",
+      "name": "lwip_htons",
+      "content": "u16_t\nlwip_htons(u16_t n)\n{\n  return PP_HTONS(n);\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/udp.c",
+      "name": "udp_sendto",
+      "content": "err_t\nudp_sendto(struct udp_pcb *pcb, struct pbuf *p,\n           const ip_addr_t *dst_ip, u16_t dst_port)\n{\n#if LWIP_CHECKSUM_ON_COPY && CHECKSUM_GEN_UDP\n  return udp_sendto_chksum(pcb, p, dst_ip, dst_port, 0, 0);\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/udp.c",
+      "name": "udp_sendto",
+      "content": "err_t\nudp_sendto(struct udp_pcb *pcb, struct pbuf *p,\n           const ip_addr_t *dst_ip, u16_t dst_port)\n{\n#if LWIP_CHECKSUM_ON_COPY && CHECKSUM_GEN_UDP\n  return udp_sendto_chksum(pcb, p, dst_ip, dst_port, 0, 0);\n}"
+    },
+    {
+      "kind": "function",
+      "path": "src/core/udp.c",
+      "name": "udp_sendto_chksum",
+      "content": "err_t\nudp_sendto_chksum(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *dst_ip,\n                  u16_t dst_port, u8_t have_chksum, u16_t chksum)\n{\n#endif /* LWIP_CHECKSUM_ON_COPY && CHECKSUM_GEN_UDP */\n  struct netif *netif;\n\n  LWIP_ERROR(\"udp_sendto: invalid pcb\", pcb != NULL, return ERR_ARG);\n  LWIP_ERROR(\"udp_sendto: invalid pbuf\", p != NULL, return ERR_ARG);\n  LWIP_ERROR(\"udp_sendto: invalid dst_ip\", dst_ip != NULL, return ERR_ARG);\n\n  if (!IP_ADDR_PCB_VERSION_MATCH(pcb, dst_ip)) {\n    return ERR_VAL;\n  }\n\n  LWIP_DEBUGF(UDP_DEBUG | LWIP_DBG_TRACE, (\"udp_send\\n\"));\n\n  if (pcb->netif_idx != NETIF_NO_INDEX) {\n    netif = netif_get_by_index(pcb->netif_idx);\n  } else {\n#if LWIP_MULTICAST_TX_OPTIONS\n    netif = NULL;\n    if (ip_addr_ismulticast(dst_ip)) {\n      /* For IPv6, the interface to use for packets with a multicast destination\n       * is specified using an interface index. The same approach may be used for\n       * IPv4 as well, in which case it overrides the IPv4 multicast override\n       * address below. Here we have to look up the netif by going through the\n       * list, but by doing so we skip a route lookup. If the interface index has\n       * gone stale, we fall through and do the regular route lookup after all. */\n      if (pcb->mcast_ifindex != NETIF_NO_INDEX) {\n        netif = netif_get_by_index(pcb->mcast_ifindex);\n      }\n#if LWIP_IPV4\n      else\n#if LWIP_IPV6\n        if (IP_IS_V4(dst_ip))\n#endif /* LWIP_IPV6 */\n        {\n          /* IPv4 does not use source-based routing by default, so we use an\n             administratively selected interface for multicast by default.\n             However, this can be overridden by setting an interface address\n             in pcb->mcast_ip4 that is used for routing. If this routing lookup\n             fails, we try regular routing as though no override was set. */\n          if (!ip4_addr_isany_val(pcb->mcast_ip4) &&\n              !ip4_addr_eq(&pcb->mcast_ip4, IP4_ADDR_BROADCAST)) {\n            netif = ip4_route_src(ip_2_ip4(&pcb->local_ip), &pcb->mcast_ip4);\n          }\n        }\n#endif /* LWIP_IPV4 */\n    }\n\n    if (netif == NULL)\n#endif /* LWIP_MULTICAST_TX_OPTIONS */\n    {\n      /* find the outgoing network interface for this packet */\n      netif = ip_route(&pcb->local_ip, dst_ip);\n    }\n  }\n\n  /* no outgoing network interface could be found? */\n  if (netif == NULL) {\n    LWIP_DEBUGF(UDP_DEBUG | LWIP_DBG_LEVEL_SERIOUS, (\"udp_send: No route to \"));\n    ip_addr_debug_print(UDP_DEBUG | LWIP_DBG_LEVEL_SERIOUS, dst_ip);\n    LWIP_DEBUGF(UDP_DEBUG, (\"\\n\"));\n    UDP_STATS_INC(udp.rterr);\n    return ERR_RTE;\n  }\n#if LWIP_CHECKSUM_ON_COPY && CHECKSUM_GEN_UDP\n  return udp_sendto_if_chksum(pcb, p, dst_ip, dst_port, netif, have_chksum, chksum);\n#else /* LWIP_CHECKSUM_ON_COPY && CHECKSUM_GEN_UDP */\n  return udp_sendto_if(pcb, p, dst_ip, dst_port, netif);\n#endif /* LWIP_CHECKSUM_ON_COPY && CHECKSUM_GEN_UDP */\n}"
     }
   ],
   "history": [
@@ -238,6 +304,94 @@
       "output": {
         "label": "UNKNOWN",
         "reason": "代码中未显示校验和计算和插入的具体实现，需要查看底层网络栈（如udp_sendto）或协议头构建的更多上下文"
+      }
+    },
+    {
+      "stage": "RETRIEVAL",
+      "input": {},
+      "output": {
+        "queries": [
+          {
+            "tool": "Query_Callee",
+            "arg": "dns_send"
+          },
+          {
+            "tool": "Query",
+            "arg": "udp_sendto"
+          },
+          {
+            "tool": "Query_Callee",
+            "arg": "udp_sendto"
+          }
+        ],
+        "retrieved": [
+          {
+            "kind": "function",
+            "path": "src/core/pbuf.c",
+            "name": "pbuf_take"
+          },
+          {
+            "kind": "function",
+            "path": "contrib/Coverity/coverity.c",
+            "name": "pbuf_take"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/pbuf.c",
+            "name": "pbuf_put_at"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/dns.c",
+            "name": "dns_call_found"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/pbuf.c",
+            "name": "pbuf_take_at"
+          },
+          {
+            "kind": "function",
+            "path": "contrib/Coverity/coverity.c",
+            "name": "pbuf_take_at"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/pbuf.c",
+            "name": "pbuf_free"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/def.c",
+            "name": "lwip_htons"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/udp.c",
+            "name": "udp_sendto"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/udp.c",
+            "name": "udp_sendto"
+          },
+          {
+            "kind": "function",
+            "path": "src/core/udp.c",
+            "name": "udp_sendto_chksum"
+          }
+        ]
+      }
+    },
+    {
+      "stage": "DETECTION",
+      "input": {
+        "rfc_section": "When transmitting packets, the checksum MUST be computed and inserted into this field.",
+        "code": "[FUNCTION] src/core/dns.c::dns_send\n[FUNCTION] src/core/dns.c::dns_recv\n[FUNCTION] src/core/dns.c::dns_correct_response\n[FUNCTION] src/core/pbuf.c::pbuf_take\n[FUNCTION] contrib/Coverity/coverity.c::pbuf_take\n[FUNCTION] src/core/pbuf.c::pbuf_put_at\n[FUNCTION] src/core/dns.c::dns_call_found\n[FUNCTION] src/core/pbuf.c::pbuf_take_at\n[FUNCTION] contrib/Coverity/coverity.c::pbuf_take_at\n[FUNCTION] src/core/pbuf.c::pbuf_free\n[FUNCTION] src/core/def.c::lwip_htons\n[FUNCTION] src/core/udp.c::udp_sendto\n[FUNCTION] src/core/udp.c::udp_sendto\n[FUNCTION] src/core/udp.c::udp_sendto_chksum"
+      },
+      "output": {
+        "label": "NO",
+        "reason": "代码中未计算或插入校验和。dns_send函数构建DNS报文时，仅填充了头部、查询字段，并通过udp_sendto发送，未涉及校验和计算与插入。"
       }
     }
   ],

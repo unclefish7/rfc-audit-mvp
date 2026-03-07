@@ -47,3 +47,8 @@ phase2_retrieval:
   include_headers: true
   enable_macro_index: true
   enable_type_index: true
+
+phase2_retrieve:
+  max_history_chars: 65536
+  max_queries: 3
+  prompt_language: zh

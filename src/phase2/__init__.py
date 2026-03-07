@@ -9,14 +9,17 @@ from .config import (
     LocalizationConfig,
     Phase2Config,
     RetrievalConfig,
+    RetrieveConfig,
     load_detection_config,
     load_localization_config,
     load_phase2_config,
     load_retrieval_config,
+    load_retrieve_config,
 )
 from .detect import Detector
 from .localize import Localizer
 from .retrieval_index import RetrievalIndex
+from .retrieve import Retriever
 from .schema import AuditRecord, ContextItem, FinalResult, HistoryStep, Property
 from .storage import (
     append_context_item,
@@ -47,6 +50,8 @@ __all__ = [
     "load_localization_config",
     "RetrievalConfig",
     "load_retrieval_config",
+    "RetrieveConfig",
+    "load_retrieve_config",
     # Storage - 基础功能
     "save_record",
     "load_record",
@@ -65,4 +70,5 @@ __all__ = [
     "Detector",
     # Retrieval
     "RetrievalIndex",
+    "Retriever",
 ]
