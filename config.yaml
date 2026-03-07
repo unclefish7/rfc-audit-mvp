@@ -36,3 +36,14 @@ phase2_localization:
   extracted_functions_json: outputs/extracted_functions.json
   top_k: 3
   max_steps: 20
+
+phase2_detection:
+  max_code_chars: 20000
+  prompt_language: zh
+  empty_context_label: UNKNOWN
+
+phase2_retrieval:
+  source_root: data/lwip
+  include_headers: true
+  enable_macro_index: true
+  enable_type_index: true

@@ -30,6 +30,25 @@ class LocalizationConfig:
     max_steps: int
 
 
+@dataclass
+class DetectionConfig:
+    """Detection 配置。"""
+
+    max_code_chars: int
+    prompt_language: str
+    empty_context_label: str
+
+
+@dataclass
+class RetrievalConfig:
+    """Retrieval 配置。"""
+
+    source_root: str
+    include_headers: bool
+    enable_macro_index: bool
+    enable_type_index: bool
+
+
 def load_phase2_config(config_path: str = "config.yaml") -> Phase2Config:
     """从 config.yaml 读取 phase2 配置。
 
@@ -149,4 +168,119 @@ def load_localization_config(config_path: str = "config.yaml") -> LocalizationCo
         extracted_functions_json=str(extracted_functions_json),
         top_k=int(top_k),
         max_steps=int(max_steps),
+    )
+
+
+def load_detection_config(config_path: str = "config.yaml") -> DetectionConfig:
+    """从 config.yaml 读取 phase2_detection 配置。
+
+    如果找不到 config.yaml 或没有 phase2_detection 配置，则使用默认值：
+    - max_code_chars = 20000
+    - prompt_language = "zh"
+    - empty_context_label = "UNKNOWN"
+
+    Args:
+        config_path: 配置文件路径，默认为 "config.yaml"
+
+    Returns:
+        DetectionConfig 实例
+    """
+    default_max_code_chars = 20000
+    default_prompt_language = "zh"
+    default_empty_context_label = "UNKNOWN"
+
+    config_file = Path(config_path)
+    if not config_file.exists():
+        return DetectionConfig(
+            max_code_chars=default_max_code_chars,
+            prompt_language=default_prompt_language,
+            empty_context_label=default_empty_context_label,
+        )
+
+    try:
+        with open(config_file, "r", encoding="utf-8") as f:
+            config_data: dict[str, Any] = yaml.safe_load(f) or {}
+    except Exception:
+        return DetectionConfig(
+            max_code_chars=default_max_code_chars,
+            prompt_language=default_prompt_language,
+            empty_context_label=default_empty_context_label,
+        )
+
+    detection_data = config_data.get("phase2_detection", {})
+    if not isinstance(detection_data, dict):
+        detection_data = {}
+
+    max_code_chars = detection_data.get("max_code_chars", default_max_code_chars)
+    prompt_language = detection_data.get("prompt_language", default_prompt_language)
+    empty_context_label = detection_data.get(
+        "empty_context_label", default_empty_context_label
+    )
+
+    # 防御式归一化，避免非法标签破坏固定输出集合
+    label_normalized = str(empty_context_label).strip().upper() or "UNKNOWN"
+    if label_normalized not in {"YES", "NO", "UNKNOWN"}:
+        label_normalized = "UNKNOWN"
+
+    return DetectionConfig(
+        max_code_chars=max(1, int(max_code_chars)),
+        prompt_language=str(prompt_language).strip().lower() or "zh",
+        empty_context_label=label_normalized,
+    )
+
+
+def load_retrieval_config(config_path: str = "config.yaml") -> RetrievalConfig:
+    """从 config.yaml 读取 phase2_retrieval 配置。
+
+    如果找不到 config.yaml 或没有 phase2_retrieval 配置，则使用默认值：
+    - source_root = "data/lwip"
+    - include_headers = True
+    - enable_macro_index = True
+    - enable_type_index = True
+
+    Args:
+        config_path: 配置文件路径，默认为 "config.yaml"
+
+    Returns:
+        RetrievalConfig 实例
+    """
+    default_source_root = "data/lwip"
+    default_include_headers = True
+    default_enable_macro_index = True
+    default_enable_type_index = True
+
+    config_file = Path(config_path)
+    if not config_file.exists():
+        return RetrievalConfig(
+            source_root=default_source_root,
+            include_headers=default_include_headers,
+            enable_macro_index=default_enable_macro_index,
+            enable_type_index=default_enable_type_index,
+        )
+
+    try:
+        with open(config_file, "r", encoding="utf-8") as f:
+            config_data: dict[str, Any] = yaml.safe_load(f) or {}
+    except Exception:
+        return RetrievalConfig(
+            source_root=default_source_root,
+            include_headers=default_include_headers,
+            enable_macro_index=default_enable_macro_index,
+            enable_type_index=default_enable_type_index,
+        )
+
+    retrieval_data = config_data.get("phase2_retrieval", {})
+    if not isinstance(retrieval_data, dict):
+        retrieval_data = {}
+
+    source_root = retrieval_data.get("source_root", default_source_root)
+    include_headers = retrieval_data.get("include_headers", default_include_headers)
+    enable_macro_index = retrieval_data.get("enable_macro_index", default_enable_macro_index)
+    enable_type_index = retrieval_data.get("enable_type_index", default_enable_type_index)
+
+    return RetrievalConfig(
+        source_root=str(source_root),
+        include_headers=bool(include_headers),
+        enable_macro_index=bool(enable_macro_index),
+        enable_type_index=bool(enable_type_index),
     )

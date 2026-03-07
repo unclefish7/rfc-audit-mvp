@@ -5,12 +5,18 @@ Phase 2 审计记录基础设施。
 """
 
 from .config import (
+    DetectionConfig,
     LocalizationConfig,
     Phase2Config,
+    RetrievalConfig,
+    load_detection_config,
     load_localization_config,
     load_phase2_config,
+    load_retrieval_config,
 )
+from .detect import Detector
 from .localize import Localizer
+from .retrieval_index import RetrievalIndex
 from .schema import AuditRecord, ContextItem, FinalResult, HistoryStep, Property
 from .storage import (
     append_context_item,
@@ -35,8 +41,12 @@ __all__ = [
     # Config
     "Phase2Config",
     "load_phase2_config",
+    "DetectionConfig",
+    "load_detection_config",
     "LocalizationConfig",
     "load_localization_config",
+    "RetrievalConfig",
+    "load_retrieval_config",
     # Storage - 基础功能
     "save_record",
     "load_record",
@@ -51,4 +61,8 @@ __all__ = [
     "clear_final_result",
     # Localization
     "Localizer",
+    # Detection
+    "Detector",
+    # Retrieval
+    "RetrievalIndex",
 ]
