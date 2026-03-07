@@ -1,0 +1,10 @@
+# Phase 2 Requirements
+
+# Core dependencies
+pyyaml>=6.0
+
+# LLM API (for Localization)
+openai>=1.0.0
+
+# Environment variable management
+python-dotenv>=1.0.0

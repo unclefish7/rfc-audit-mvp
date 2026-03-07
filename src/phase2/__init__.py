@@ -4,7 +4,13 @@ Phase 2 审计记录基础设施。
 提供审计记录的数据结构、配置管理和存储功能。
 """
 
-from .config import Phase2Config, load_phase2_config
+from .config import (
+    LocalizationConfig,
+    Phase2Config,
+    load_localization_config,
+    load_phase2_config,
+)
+from .localize import Localizer
 from .schema import AuditRecord, ContextItem, FinalResult, HistoryStep, Property
 from .storage import (
     append_context_item,
@@ -29,6 +35,8 @@ __all__ = [
     # Config
     "Phase2Config",
     "load_phase2_config",
+    "LocalizationConfig",
+    "load_localization_config",
     # Storage - 基础功能
     "save_record",
     "load_record",
@@ -41,4 +49,6 @@ __all__ = [
     "append_history_step",
     "update_final_result",
     "clear_final_result",
+    # Localization
+    "Localizer",
 ]

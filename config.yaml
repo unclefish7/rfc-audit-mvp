@@ -18,7 +18,7 @@ indexing:
 
 llm:
   provider: deepseek
-  model: deepseek-reasoner
+  model: deepseek-chat  # 使用 deepseek-chat 以获得直接的 JSON 响应；deepseek-reasoner 会包含推理过程
   prompt_language: zh   # zh 或 en
   temperature: 0.0
   max_tokens: 1024
@@ -30,3 +30,9 @@ phase2:
   data_dir: src/phase2/data
   default_record_file: audit_record.json
   pretty_json: true
+
+phase2_localization:
+  index_json: outputs/index.json
+  extracted_functions_json: outputs/extracted_functions.json
+  top_k: 3
+  max_steps: 20
