@@ -25,3 +25,8 @@ llm:
   # base_url 可选：不同平台可能不一样；如果你知道就填，否则脚本里给默认
   base_url: https://api.deepseek.com
   timeout_sec: 60
+
+phase2:
+  data_dir: src/phase2/data
+  default_record_file: audit_record.json
+  pretty_json: true
