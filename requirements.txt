@@ -1,0 +1,9 @@
+# Runtime dependencies for src/ and tests/ (pinned)
+# Python version used in your environment: 3.11
+
+PyYAML
+requests
+python-dotenv
+tqdm
+tree-sitter
+tree-sitter-c
