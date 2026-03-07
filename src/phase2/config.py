@@ -68,6 +68,15 @@ class ValidateConfig:
     bug_source: str
 
 
+@dataclass
+class Phase2RunConfig:
+    """Phase 2 runner state-machine config."""
+
+    max_detect_retrieve_rounds: int
+    enable_validate_after_no: bool
+    save_record: bool
+
+
 def load_phase2_config(config_path: str = "config.yaml") -> Phase2Config:
     """从 config.yaml 读取 phase2 配置。
 
@@ -415,4 +424,52 @@ def load_validate_config(config_path: str = "config.yaml") -> ValidateConfig:
         max_history_chars=max(1, int(max_history_chars)),
         prompt_language=language,
         bug_source=str(bug_source).strip().lower(),
+    )
+
+
+def load_phase2_run_config(config_path: str = "config.yaml") -> Phase2RunConfig:
+    """Load phase2_run config.
+
+    Defaults:
+    - max_detect_retrieve_rounds = 3
+    - enable_validate_after_no = True
+    - save_record = True
+    """
+
+    default_max_rounds = 3
+    default_enable_validate_after_no = True
+    default_save_record = True
+
+    config_file = Path(config_path)
+    if not config_file.exists():
+        return Phase2RunConfig(
+            max_detect_retrieve_rounds=default_max_rounds,
+            enable_validate_after_no=default_enable_validate_after_no,
+            save_record=default_save_record,
+        )
+
+    try:
+        with open(config_file, "r", encoding="utf-8") as f:
+            config_data: dict[str, Any] = yaml.safe_load(f) or {}
+    except Exception:
+        return Phase2RunConfig(
+            max_detect_retrieve_rounds=default_max_rounds,
+            enable_validate_after_no=default_enable_validate_after_no,
+            save_record=default_save_record,
+        )
+
+    run_data = config_data.get("phase2_run", {})
+    if not isinstance(run_data, dict):
+        run_data = {}
+
+    max_rounds = run_data.get("max_detect_retrieve_rounds", default_max_rounds)
+    enable_validate_after_no = run_data.get(
+        "enable_validate_after_no", default_enable_validate_after_no
+    )
+    save_record = run_data.get("save_record", default_save_record)
+
+    return Phase2RunConfig(
+        max_detect_retrieve_rounds=max(0, int(max_rounds)),
+        enable_validate_after_no=bool(enable_validate_after_no),
+        save_record=bool(save_record),
     )

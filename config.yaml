@@ -58,3 +58,8 @@ phase2_retrieve:
     prompt_language: zh
     bug_source: auto
   prompt_language: zh
+
+phase2_run:
+  max_detect_retrieve_rounds: 5
+  enable_validate_after_no: true
+  save_record: true
